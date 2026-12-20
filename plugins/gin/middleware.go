@@ -1,10 +1,11 @@
 package gin
 
 import (
+	"net/http"
+
 	"github.com/gin-gonic/gin"
 
 	"github.com/apus-run/authnly/core"
-	"github.com/apus-run/authnly/plugins"
 	httpplugin "github.com/apus-run/authnly/plugins/http"
 )
 
@@ -23,32 +24,18 @@ var (
 )
 
 func Middleware(manager *core.Manager, opts ...Option) gin.HandlerFunc {
-	config := core.DefaultConfig()
-	if manager != nil {
-		config = manager.Config()
-	}
-	extractor := httpplugin.NewExtractor(httpplugin.OptionsFromConfig(config, opts...)...)
-	unauthorized := extractor.Unauthorized()
-
+	wrap := httpplugin.Middleware(manager, opts...)
 	return func(c *gin.Context) {
-		if manager == nil {
-			unauthorized(c.Writer, c.Request)
+		var authenticated *http.Request
+		wrap(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			authenticated = r
+		})).ServeHTTP(c.Writer, c.Request)
+		if authenticated == nil {
 			c.Abort()
 			return
 		}
-		token, ok := extractor.ExtractToken(c.Request)
-		if !ok {
-			unauthorized(c.Writer, c.Request)
-			c.Abort()
-			return
-		}
-		auth, err := plugins.Authenticate(c.Request.Context(), manager, token)
-		if err != nil {
-			unauthorized(c.Writer, c.Request)
-			c.Abort()
-			return
-		}
-		c.Request = c.Request.WithContext(core.WithAuth(c.Request.Context(), auth))
+		c.Request = authenticated
+		auth, _ := core.AuthFromContext(authenticated.Context())
 		c.Set("auth", auth)
 		c.Next()
 	}

@@ -25,6 +25,7 @@ import (
 	dbstore "github.com/apus-run/authnly/storage/database"
 	"github.com/apus-run/authnly/storage/memory"
 	"github.com/apus-run/authnly/token"
+	"github.com/apus-run/gala/components/authn"
 	"github.com/apus-run/gala/components/db"
 	"github.com/gin-gonic/gin"
 	"golang.org/x/crypto/bcrypt"
@@ -335,7 +336,11 @@ func (a *app) loadRoles() error {
 	return nil
 }
 
-func (a *app) routes() *gin.Engine {
+func (a *app) routes() http.Handler {
+	guard, err := authn.NewOriginGuard()
+	if err != nil {
+		panic(err)
+	}
 	r := gin.New()
 	r.Use(gin.Logger(), gin.Recovery())
 	r.GET("/healthz", func(c *gin.Context) { c.JSON(http.StatusOK, gin.H{"status": "ok", "token_store": a.storeName}) })
@@ -371,7 +376,7 @@ func (a *app) routes() *gin.Engine {
 	protected.POST("/users", a.requirePermission("admin:users:write"), a.createUser)
 	protected.POST("/users/:id", a.requirePermission("admin:users:write"), a.updateUser)
 	protected.POST("/users/:id/delete", a.requirePermission("admin:users:write"), a.deleteUser)
-	return r
+	return guard.Wrap(r)
 }
 
 func (a *app) requirePermission(permission string) gin.HandlerFunc {

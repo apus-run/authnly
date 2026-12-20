@@ -1,10 +1,12 @@
 package http
 
 import (
+	"context"
 	"net/http"
 
 	"github.com/apus-run/authnly/core"
 	"github.com/apus-run/authnly/plugins"
+	"github.com/apus-run/gala/components/authn"
 )
 
 func Middleware(manager *core.Manager, opts ...Option) func(http.Handler) http.Handler {
@@ -15,24 +17,25 @@ func Middleware(manager *core.Manager, opts ...Option) func(http.Handler) http.H
 	extractor := NewExtractor(OptionsFromConfig(config, opts...)...)
 	unauthorized := extractor.Unauthorized()
 
+	authenticate := func(ctx context.Context, r *http.Request) (*core.AuthContext, error) {
+		token, ok := extractor.ExtractToken(r)
+		if !ok {
+			return nil, authn.ErrMissingToken
+		}
+		return plugins.Authenticate(ctx, manager, token)
+	}
+	middleware := authn.NewMiddleware(authenticate, authn.WithErrorHandler(
+		func(w http.ResponseWriter, r *http.Request, _ error) { unauthorized(w, r) },
+	))
+
 	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if manager == nil {
+		return middleware.Wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			auth, ok := authn.FromContext[*core.AuthContext](r.Context())
+			if !ok || auth == nil {
 				unauthorized(w, r)
 				return
 			}
-			token, ok := extractor.ExtractToken(r)
-			if !ok {
-				unauthorized(w, r)
-				return
-			}
-			auth, err := plugins.Authenticate(r.Context(), manager, token)
-			if err != nil {
-				unauthorized(w, r)
-				return
-			}
-			ctx := core.WithAuth(r.Context(), auth)
-			next.ServeHTTP(w, r.WithContext(ctx))
-		})
+			next.ServeHTTP(w, r.WithContext(core.WithAuth(r.Context(), auth)))
+		}))
 	}
 }

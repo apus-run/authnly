@@ -1,26 +1,21 @@
 package token
 
 import (
-	"crypto/rand"
-	"crypto/sha256"
-	"encoding/hex"
+	"errors"
 	"fmt"
-	"math/big"
-	"strings"
 	"time"
-
-	"github.com/google/uuid"
+	"uuid"
 
 	"github.com/apus-run/authnly/pkg/option"
-	random "github.com/apus-run/authnly/pkg/rand"
+	galatoken "github.com/apus-run/gala/components/token"
 )
 
 const (
-	DefaultSimpleLength = 16
-	TiktokTokenLength   = 11
-	TiktokCharset       = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
-	HashRandomBytesLen  = 16
-	TimestampRandomLen  = 8
+	DefaultSimpleLength = galatoken.DefaultSimpleLength
+	TiktokTokenLength   = galatoken.TiktokTokenLength
+	TiktokCharset       = galatoken.TiktokCharset
+	HashRandomBytesLen  = galatoken.HashRandomBytesLen
+	TimestampRandomLen  = galatoken.TimestampRandomLen
 
 	DefaultTokenName = "token"
 )
@@ -162,90 +157,36 @@ type Generator[T any] interface {
 }
 
 type TokenGenerator[T any] struct {
-	config *TokenConfig
+	style     TokenStyle
+	generator Generator[T]
 }
 
 func NewTokenGenerator[T any](opts ...option.Option[TokenConfig]) *TokenGenerator[T] {
-	jwtConfig := NewTokenConfig(opts...)
-
-	return &TokenGenerator[T]{config: jwtConfig}
+	cfg := NewTokenConfig(opts...)
+	tg := &TokenGenerator[T]{style: cfg.TokenStyle}
+	switch cfg.TokenStyle {
+	case TokenStyleJWT:
+		tg.generator = NewJwtManager[T](cfg.jwtConfig())
+	case TokenStyleSimple, TokenStyleTimestamp, TokenStyleHash, TokenStyleTiktok:
+		tg.generator = galatoken.NewTokenGenerator[T](
+			galatoken.WithTokenStyle(galatoken.TokenStyle(cfg.TokenStyle)),
+			galatoken.WithSimpleTokenLength(cfg.SimpleTokenLength),
+		)
+	}
+	return tg
 }
 
 func (tg *TokenGenerator[T]) GenerateToken(userID string, data T) (string, error) {
-	switch tg.config.TokenStyle {
-	case TokenStyleJWT:
-		return NewJwtManager[T](tg.config.jwtConfig()).GenerateToken(userID, data)
-	case TokenStyleSimple:
-		return generateSimpleToken(tg.config.SimpleTokenLength)
-	case TokenStyleUUID:
-		return generateUUIDToken()
-	case TokenStyleTimestamp:
-		return generateTimestampToken(userID)
-	case TokenStyleHash:
-		return generateHashToken(userID)
-	case TokenStyleTiktok:
-		return generateTiktokToken()
-	default:
-		return "", fmt.Errorf("%w: %s", ErrUnsupportedTokenStyle, tg.config.TokenStyle)
+	// Authnly's UUID credentials have always used random UUIDv4.
+	if tg.style == TokenStyleUUID {
+		return uuid.NewV4().String(), nil
 	}
-}
-
-func generateSimpleToken(length int) (string, error) {
-	if length <= 0 {
-		length = DefaultSimpleLength
+	if tg.generator == nil {
+		return "", fmt.Errorf("%w: %s", ErrUnsupportedTokenStyle, tg.style)
 	}
-
-	tokenStr, err := random.RandomString(length)
-	if err != nil {
+	value, err := tg.generator.GenerateToken(userID, data)
+	if errors.Is(err, galatoken.ErrGenerateToken) {
 		return "", fmt.Errorf("%w: %w", ErrGenerateToken, err)
 	}
-	if tokenStr == "" {
-		return "", fmt.Errorf("%w: random string is empty", ErrGenerateToken)
-	}
-	return tokenStr, nil
-}
-
-func generateUUIDToken() (string, error) {
-	return uuid.NewString(), nil
-}
-
-func generateTimestampToken(userID string) (string, error) {
-	randomBytes := make([]byte, TimestampRandomLen)
-	if _, err := rand.Read(randomBytes); err != nil {
-		return "", fmt.Errorf("%w: %w", ErrGenerateToken, err)
-	}
-
-	timestamp := time.Now().UnixMilli()
-	randomPart := hex.EncodeToString(randomBytes)
-	return fmt.Sprintf("%d_%s_%s", timestamp, strings.TrimSpace(userID), randomPart), nil
-}
-
-func generateHashToken(userID string) (string, error) {
-	randomBytes := make([]byte, HashRandomBytesLen)
-	if _, err := rand.Read(randomBytes); err != nil {
-		return "", fmt.Errorf("%w: %w", ErrGenerateToken, err)
-	}
-
-	data := fmt.Sprintf("%s:%d:%s",
-		strings.TrimSpace(userID),
-		time.Now().UnixNano(),
-		hex.EncodeToString(randomBytes))
-
-	hash := sha256.Sum256([]byte(data))
-	return hex.EncodeToString(hash[:]), nil
-}
-
-func generateTiktokToken() (string, error) {
-	result := make([]byte, TiktokTokenLength)
-	charsetLen := int64(len(TiktokCharset))
-
-	for i := range result {
-		num, err := rand.Int(rand.Reader, big.NewInt(charsetLen))
-		if err != nil {
-			return "", fmt.Errorf("%w: %w", ErrGenerateToken, err)
-		}
-		result[i] = TiktokCharset[num.Int64()]
-	}
-
-	return string(result), nil
+	return value, err
 }

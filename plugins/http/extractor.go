@@ -6,6 +6,7 @@ import (
 	"github.com/apus-run/authnly/core"
 	"github.com/apus-run/authnly/pkg/option"
 	"github.com/apus-run/authnly/plugins"
+	"github.com/apus-run/gala/components/authn"
 )
 
 type Extractor struct {
@@ -58,16 +59,18 @@ func (e Extractor) ExtractToken(r *http.Request) (core.TokenValue, bool) {
 	if r == nil {
 		return "", false
 	}
-	var cookie func(string) string
+	getters := plugins.Getters{Header: r.Header.Get}
 	if e.opts.readCookie {
-		cookie = func(string) string {
-			if value, err := r.Cookie(e.opts.cookieConfig.Name); err == nil {
-				return value.Value
-			}
-			return ""
+		getters.Cookie = func(string) string {
+			value, _ := authn.TokenFromCookie(e.opts.cookieConfig.Name)(r)
+			return value
 		}
 	}
-	return e.lookup.Resolve(plugins.Getters{Header: r.Header.Get, Cookie: cookie, Query: r.URL.Query().Get})
+	getters.Query = func(name string) string {
+		value, _ := authn.TokenFromQuery(name)(r)
+		return value
+	}
+	return e.lookup.Resolve(getters)
 }
 
 func (e Extractor) Unauthorized() func(http.ResponseWriter, *http.Request) {

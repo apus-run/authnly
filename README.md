@@ -33,21 +33,34 @@ audit    将认证事件转换为结构化审计记录
 - **第二阶段扩展**：RefreshToken、Nonce 防重放、在线 token 查询与按设备踢下线、DistributedSession、`AsyncEventBus`、`rbac` helper——全部通过 `core.Manager` 的方法直接调用。
 - **第三阶段适配与审计**：`plugins/grpc`（server + client 拦截器）、`audit`（结构化审计监听器，默认 slog 输出）。
 
+## 升级到 v0.2.0
+
+当前 `main` 分支面向 v0.2.0，根模块和 `plugins/grpc` 均需要 **Go 1.27 或更高版本**。现有应用可继续使用 Authnly 的导入路径、配置选项和公开 API，无需迁移存储数据。
+
+- `token` 复用 `gala/components/token` 生成随机令牌和签发、解析 JWT。默认仍生成 16 位 simple 令牌，UUID 仍使用 v4，JWT 保留原有的 `data` 字段和默认签发者 `hurry-app`。
+- HTTP 和 Gin 中间件共用 `gala/components/authn` 的认证流程。两者仍通过 `core.Manager` 查询服务端登录态，只接受有效的 access 令牌。刷新、撤销、Nonce 和 Session 继续由 Authnly 管理。
+
 ## 安装
 
-需要 Go 1.25 或更高版本。在项目的 Go Module 中安装核心库：
+在应用的 Go Module 中安装最新正式版（当前为 v0.1.1）。
 
 ```bash
-go get github.com/apus-run/authnly@v0.1.1
+go get github.com/apus-run/authnly@latest
 ```
 
-使用 gRPC 时，可单独安装拦截器模块，它会自动引入同版本的核心库：
+使用 gRPC 时，可单独安装拦截器模块，它会自动引入所需的核心库。
 
 ```bash
-go get github.com/apus-run/authnly/plugins/grpc@v0.1.1
+go get github.com/apus-run/authnly/plugins/grpc@latest
 ```
 
 Authnly 已公开发布，可直接安装，无需配置 `GOPRIVATE` 或 GitHub 凭据。
+
+要在发布前试用 v0.2.0，可在应用目录中同时指定两个模块的开发分支。
+
+```bash
+go get github.com/apus-run/authnly@main github.com/apus-run/authnly/plugins/grpc@main
+```
 
 ## 基本用法
 
@@ -92,7 +105,7 @@ func main() {
 
 ```go
 jwtManager := token.NewJwtManager[map[string]string](
-	token.WithSecretKey("secret"),
+	token.WithSecretKey(os.Getenv("AUTHNLY_JWT_SECRET")),
 )
 
 jwtToken, err := jwtManager.GenerateToken("1001", map[string]string{
@@ -111,6 +124,10 @@ _ = state
 ```
 
 JWT 是 token 的一种表达形式。服务端是否承认该 token 登录，由 `core.Store` 中的 `TokenState` 决定。
+
+示例需导入 `os` 并设置 `AUTHNLY_JWT_SECRET`。新部署请使用随机密钥，HS256、HS384 和 HS512 分别至少使用 32、48 和 64 字节。可用 `token.GenerateJWTSecret(32)` 为 HS256 一次性生成密钥，安全保存并供所有实例共用。
+
+升级时，配置的密钥短于上述长度会沿用 v0.1 的签发和验签方式，建议尽快轮换。实现按配置一次选定验签方式，验签失败即返回错误。
 
 ## 第二阶段能力
 
@@ -254,6 +271,8 @@ manager := core.NewManager(store, core.WithEventBus(bus))
 
 ## net/http 中间件
 
+HTTP 与 Gin 处理器可继续使用 `core.RequireLoginID` 和 `core.AuthFromContext`。接入 Gala 的代码也可通过 `authn.FromContext[*core.AuthContext](r.Context())` 读取同一份身份信息。认证失败默认返回 401，可通过 `WithUnauthorized` 自定义响应。
+
 ```go
 package main
 
@@ -345,6 +364,8 @@ _ = visits
 
 ## Token Cookie
 
+使用 Cookie 的浏览器应用应保护登录、刷新和注销等写操作。参见 [后台示例](examples/admin/main.go)，它使用 `authn.NewOriginGuard()` 包裹整个路由器，跨站 POST 会返回 403。业务应用可按需配置受信任的前端来源。
+
 Cookie 的读取、写入和清理复用 `plugins/http.CookieConfig`；Gin 提供同名类型与默认配置。默认 Path=/、HttpOnly=true、SameSite=Lax。使用 HTTPS 时配置 Secure=true。
 
 ```go
@@ -378,7 +399,7 @@ Session 序列化会拒绝可见对象图中的循环引用并返回 JSON 错误
 
 ## CI/CD
 
-GitHub Actions 在 `main` 分支推送和 Pull Request 时，使用 Go 1.25.x 与最新稳定版分别检查根模块和 `plugins/grpc`，包括依赖一致性、格式、编译、静态分析和竞态测试。gRPC 模块还会通过临时 Go Workspace 与当前核心代码进行集成测试。漏洞扫描提供独立的依赖风险告警。
+GitHub Actions 在 `main` 分支推送和 Pull Request 时，使用 Go 1.27.x 与最新稳定版分别检查根模块和 `plugins/grpc`，包括依赖一致性、格式、编译、静态分析和竞态测试。gRPC 模块还会通过临时 Go Workspace 与当前核心代码进行集成测试。漏洞扫描提供独立的依赖风险告警。
 
 推送 `vX.Y.Z` 或 `plugins/grpc/vX.Y.Z` 版本标签时，工作流将在检查通过后验证公共代理安装和 MIT 许可证，并创建对应的 GitHub Release。
 

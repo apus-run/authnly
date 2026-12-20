@@ -10,6 +10,7 @@ import (
 	"github.com/apus-run/authnly/core"
 	"github.com/apus-run/authnly/storage/memory"
 	"github.com/apus-run/authnly/token"
+	"github.com/apus-run/gala/components/authn"
 )
 
 func TestExtractorOrderAndBearerPrefix(t *testing.T) {
@@ -70,6 +71,10 @@ func TestMiddlewareInjectsAuthContext(t *testing.T) {
 		}
 		if loginID != "1001" {
 			t.Fatalf("loginID = %q", loginID)
+		}
+		auth, _ := core.AuthFromContext(r.Context())
+		if id, ok := authn.FromContext[*core.AuthContext](r.Context()); !ok || id != auth {
+			t.Fatal("Authnly and Gala should share the authenticated identity")
 		}
 		w.WriteHeader(http.StatusNoContent)
 	}))
@@ -155,5 +160,31 @@ func TestMiddlewareAcceptsRefreshedAccessToken(t *testing.T) {
 	handler.ServeHTTP(newRes, newReq)
 	if newRes.Code != http.StatusOK {
 		t.Fatalf("new access token status = %d", newRes.Code)
+	}
+}
+
+func TestRevokedHeaderDoesNotFallBackToCookie(t *testing.T) {
+	manager := core.NewManager(memory.NewStore())
+	for _, value := range []core.TokenValue{"revoked", "active"} {
+		if _, err := manager.Login(t.Context(), "1001", value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := manager.Logout(t.Context(), "revoked"); err != nil {
+		t.Fatal(err)
+	}
+	handler := Middleware(manager)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.AddCookie(&http.Cookie{Name: core.DefaultTokenName, Value: "active"})
+	req.Header.Set(core.DefaultTokenName, "revoked")
+	for _, want := range []int{http.StatusUnauthorized, http.StatusNoContent} {
+		res := httptest.NewRecorder()
+		handler.ServeHTTP(res, req)
+		if res.Code != want {
+			t.Fatalf("status = %d, want %d", res.Code, want)
+		}
+		req.Header.Del(core.DefaultTokenName)
 	}
 }

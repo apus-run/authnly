@@ -499,3 +499,16 @@ func cookieValue(cookies []*http.Cookie, name string) string {
 	}
 	return ""
 }
+
+func TestAdminRejectsCrossSitePosts(t *testing.T) {
+	_, router := newTestApp(t)
+	for _, path := range []string{"/login", "/refresh", "/logout"} {
+		req := httptest.NewRequest(http.MethodPost, path, nil)
+		req.Header.Set("Sec-Fetch-Site", "cross-site")
+		res := httptest.NewRecorder()
+		router.ServeHTTP(res, req)
+		if res.Code != http.StatusForbidden {
+			t.Errorf("cross-site POST %s returned %d, want 403", path, res.Code)
+		}
+	}
+}

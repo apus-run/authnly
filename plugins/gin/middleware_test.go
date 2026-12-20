@@ -12,6 +12,7 @@ import (
 	"github.com/apus-run/authnly/core"
 	"github.com/apus-run/authnly/storage/memory"
 	"github.com/apus-run/authnly/token"
+	"github.com/apus-run/gala/components/authn"
 )
 
 func TestGinMiddlewareInjectsAuthContext(t *testing.T) {
@@ -47,6 +48,9 @@ func TestGinMiddlewareInjectsAuthContext(t *testing.T) {
 		auth, ok := value.(*core.AuthContext)
 		if !ok || auth.LoginID != loginID {
 			t.Fatalf("unexpected auth: %#v", value)
+		}
+		if id, ok := authn.FromContext[*core.AuthContext](c.Request.Context()); !ok || id != auth {
+			t.Fatal("Gin and Gala should share the authenticated identity")
 		}
 		c.Status(http.StatusNoContent)
 	})

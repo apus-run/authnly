@@ -1,17 +1,16 @@
 package token
 
 import (
-	"encoding/hex"
 	"fmt"
 	"strings"
 	"time"
+	"uuid"
 
 	"github.com/golang-jwt/jwt/v5"
 
 	"github.com/apus-run/authnly/pkg/option"
+	galatoken "github.com/apus-run/gala/components/token"
 	"github.com/apus-run/gala/pkg/jwtx"
-
-	"github.com/google/uuid"
 )
 
 const (
@@ -113,17 +112,43 @@ func (c TokenConfig) jwtConfig() option.Option[JwtConfig] {
 }
 
 type JwtManager[T any] struct {
-	conf *JwtConfig
+	conf         *JwtConfig
+	manager      *galatoken.JwtManager[T]
+	legacyMethod *jwt.SigningMethodHMAC
+	configErr    error
 }
 
 func NewJwtManager[T any](opts ...option.Option[JwtConfig]) *JwtManager[T] {
-	conf := NewJwtConfig(opts...)
-
-	jm := &JwtManager[T]{
-		conf: conf,
+	conf := *NewJwtConfig(opts...)
+	conf.SecretKey = strings.TrimSpace(conf.SecretKey)
+	jm := &JwtManager[T]{conf: &conf}
+	if conf.SecretKey == "" {
+		jm.configErr = ErrEmptyJWTSecret
+		return jm
 	}
-
+	method, err := jwtSigningMethod(conf.Algorithm)
+	if err != nil {
+		jm.configErr = err
+		return jm
+	}
+	// Only pre-existing short-key configurations need the v0.1 jwtx path.
+	// Choose once from the configuration, never retry a failed verification.
+	if len(conf.SecretKey) < method.Hash.Size() {
+		jm.legacyMethod = method
+		return jm
+	}
+	jm.manager = galatoken.NewJwtManager[T](func(c *galatoken.JwtConfig) {
+		c.SecretKey = conf.SecretKey
+		c.Algorithm = method.Alg()
+		// Authnly applies its issuer and audience rules after verification
+		// for both paths, including its public error values.
+		c.Issuer = ""
+	})
 	return jm
+}
+
+func (jm *JwtManager[T]) legacyKey(*jwt.Token) (any, error) {
+	return []byte(jm.conf.SecretKey), nil
 }
 
 func (jm *JwtManager[T]) GenerateToken(userID string, data T) (string, error) {
@@ -131,14 +156,8 @@ func (jm *JwtManager[T]) GenerateToken(userID string, data T) (string, error) {
 	if userID == "" {
 		return "", ErrEmptyUserID
 	}
-
-	secretKey := strings.TrimSpace(jm.conf.SecretKey)
-	if secretKey == "" {
-		return "", ErrEmptyJWTSecret
-	}
-	signingMethod, err := jwtSigningMethod(jm.conf.Algorithm)
-	if err != nil {
-		return "", err
+	if jm.configErr != nil {
+		return "", jm.configErr
 	}
 
 	now := time.Now()
@@ -151,61 +170,42 @@ func (jm *JwtManager[T]) GenerateToken(userID string, data T) (string, error) {
 			Issuer:    jm.conf.Issuer,
 			Audience:  jwt.ClaimStrings(jm.conf.Audience),
 			Subject:   userID,
-			ID:        uuid.NewString(),
+			ID:        uuid.NewV4().String(),
 		},
 	}
 
-	tokenStr, err := jwtx.GenerateToken(
-		func(*jwt.Token) (any, error) {
-			return []byte(secretKey), nil
-		},
-		jwtx.WithClaims(func() jwt.Claims {
-			return claims
-		}),
-		jwtx.WithSigningMethod(signingMethod),
-	)
-	if err != nil {
-		return "", err
+	if jm.legacyMethod != nil {
+		return jwtx.GenerateToken(jm.legacyKey,
+			jwtx.WithClaims(func() jwt.Claims { return claims }),
+			jwtx.WithSigningMethod(jm.legacyMethod))
 	}
-	return tokenStr, nil
+	return jm.manager.GenerateClaims(claims)
 }
 
 func (jm *JwtManager[T]) ParseToken(tokenStr string) (*Claims[T], error) {
 	if strings.TrimSpace(tokenStr) == "" {
 		return nil, ErrEmptyToken
 	}
-
-	secretKey := strings.TrimSpace(jm.conf.SecretKey)
-	if secretKey == "" {
-		return nil, ErrEmptyJWTSecret
-	}
-	signingMethod, err := jwtSigningMethod(jm.conf.Algorithm)
-	if err != nil {
-		return nil, err
+	if jm.configErr != nil {
+		return nil, jm.configErr
 	}
 
-	token, err := jwtx.ParseToken(
-		tokenStr,
-		func(*jwt.Token) (any, error) {
-			return []byte(secretKey), nil
-		},
-		jwtx.WithClaims(func() jwt.Claims {
-			return &Claims[T]{}
-		}),
-		jwtx.WithSigningMethod(signingMethod),
-	)
+	claims := new(Claims[T])
+	var err error
+	if jm.legacyMethod != nil {
+		_, err = jwtx.ParseToken(tokenStr, jm.legacyKey,
+			jwtx.WithClaims(func() jwt.Claims { return claims }),
+			jwtx.WithSigningMethod(jm.legacyMethod))
+	} else {
+		err = jm.manager.ParseClaims(tokenStr, claims)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse jwt token: %w", err)
 	}
-
-	if claims, ok := token.Claims.(*Claims[T]); ok && token.Valid {
-		if err := jm.validateRegisteredClaims(claims); err != nil {
-			return nil, err
-		}
-		return claims, nil
+	if err := jm.validateRegisteredClaims(claims); err != nil {
+		return nil, err
 	}
-
-	return nil, ErrInvalidToken
+	return claims, nil
 }
 
 func (jm *JwtManager[T]) validateRegisteredClaims(claims *Claims[T]) error {
@@ -245,13 +245,10 @@ func (jm *JwtManager[T]) VerifyToken(tokenStr string) (bool, error) {
 }
 
 func GenerateJWTSecret(length int) string {
-	if length <= 0 {
-		length = JWTSecretLength
-	}
-	return hex.EncodeToString(jwtx.GenerateJWTSecret(length))
+	return galatoken.GenerateJWTSecret(length)
 }
 
-func jwtSigningMethod(algorithm string) (jwt.SigningMethod, error) {
+func jwtSigningMethod(algorithm string) (*jwt.SigningMethodHMAC, error) {
 	switch strings.ToUpper(strings.TrimSpace(algorithm)) {
 	case "HS256":
 		return jwt.SigningMethodHS256, nil
