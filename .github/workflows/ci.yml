@@ -88,9 +88,7 @@ jobs:
           working-directory: ${{ matrix.module.dir }}
           args: --config=${{ github.workspace }}/.golangci.yml
 
-      - name: Check reachable vulnerabilities and report dependency findings (advisory)
-        if: matrix.go == 'stable'
-        continue-on-error: true
+      - name: Check for reachable vulnerabilities (govulncheck)
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 -scan=symbol -show=verbose ./...
 
       - name: Test gRPC against current core
@@ -105,8 +103,8 @@ jobs:
 
   release:
     name: Verify and publish release
-    if: github.event_name == 'push' && github.ref_type == 'tag'
     needs: checks
+    if: github.event_name == 'push' && github.ref_type == 'tag' && needs.checks.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

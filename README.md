@@ -399,9 +399,23 @@ Session 序列化会拒绝可见对象图中的循环引用并返回 JSON 错误
 
 ## CI/CD
 
-GitHub Actions 在 `main` 分支推送和 Pull Request 时，使用 Go 1.27.x 与最新稳定版分别检查根模块和 `plugins/grpc`，包括依赖一致性、格式、编译、静态分析和竞态测试。gRPC 模块还会通过临时 Go Workspace 与当前核心代码进行集成测试。`govulncheck` 按静态调用图检查可达的漏洞，并单独列出仅在导入包或模块中发现的告警。扫描结果不阻断 CI。
+GitHub Actions 在推送到 `main`、向 `main` 提交 Pull Request 或推送版本标签时，使用 Go 1.27.x 与最新稳定版分别检查根模块和 `plugins/grpc`，包括依赖一致性、格式、编译、静态分析和竞态测试。gRPC 模块还会通过临时 Go Workspace 与当前核心代码进行集成测试。
 
-推送 `vX.Y.Z` 或 `plugins/grpc/vX.Y.Z` 版本标签时，工作流将在检查通过后验证公共代理安装和 MIT 许可证，并创建对应的 GitHub Release。
+**四个矩阵任务都必须通过 `govulncheck`。** 任一模块在任一 Go 版本上发现静态调用图可达的已知漏洞，或扫描命令执行失败，CI 都会失败。仅在导入包或依赖模块中发现、没有可达调用路径的告警会列入日志，不阻断发布。
+
+从仓库根目录运行与 CI 相同的扫描命令。
+
+```bash
+(
+  set -e
+  export GOWORK=off CGO_ENABLED=1
+  for module in . plugins/grpc; do
+    (cd "$module" && go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 -scan=symbol -show=verbose ./...)
+  done
+)
+```
+
+推送 `vX.Y.Z` 或 `plugins/grpc/vX.Y.Z` 标签后，只有全部检查通过，工作流才会验证公共代理安装和 MIT 许可证，并创建 GitHub Release。请先确认待发布提交的 CI 已通过再推送标签。工作流失败不会撤销已推送的 Git 标签，Go 代理仍可能收录该版本。
 
 ## 开源许可证
 
