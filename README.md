@@ -27,6 +27,22 @@ audit    将认证事件转换为结构化审计记录
 - **第二阶段扩展**：RefreshToken、Nonce 防重放、在线 token 查询与按设备踢下线、DistributedSession、`AsyncEventBus`、`rbac` helper——全部通过 `core.Manager` 的方法直接调用。
 - **第三阶段适配与审计**：`plugins/grpc`（server + client 拦截器）、`audit`（结构化审计监听器，默认 slog 输出）。
 
+## 安装
+
+需要 Go 1.25 或更高版本。在项目的 Go Module 中安装核心库：
+
+```bash
+go get github.com/apus-run/authnly@v0.1.0
+```
+
+使用 gRPC 时，可单独安装拦截器模块，它会自动引入同版本的核心库：
+
+```bash
+go get github.com/apus-run/authnly/plugins/grpc@v0.1.0
+```
+
+从私有仓库安装时，请先配置具有读取权限的 GitHub 凭据，并将 `github.com/apus-run/authnly` 加入 `GOPRIVATE`。
+
 ## 基本用法
 
 ```go
