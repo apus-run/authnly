@@ -1,5 +1,10 @@
 # Authnly
 
+[![Go Reference](https://pkg.go.dev/badge/github.com/apus-run/authnly.svg)](https://pkg.go.dev/github.com/apus-run/authnly)
+[![Go Report Card](https://goreportcard.com/badge/github.com/apus-run/authnly)](https://goreportcard.com/report/github.com/apus-run/authnly)
+[![GitHub Release](https://img.shields.io/github/v/release/apus-run/authnly?label=release)](https://github.com/apus-run/authnly/releases/latest)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
 **Authentication, stateful.**
 
 Authnly 是面向 Go 应用的、有状态的现代身份认证与会话引擎，与具体 Web 框架解耦。它以服务端 `TokenState` 为统一状态模型，提供登录态管理、会话控制、凭证刷新、在线设备管理与认证审计能力。
@@ -41,7 +46,7 @@ go get github.com/apus-run/authnly@v0.1.0
 go get github.com/apus-run/authnly/plugins/grpc@v0.1.0
 ```
 
-从私有仓库安装时，请先配置具有读取权限的 GitHub 凭据，并将 `github.com/apus-run/authnly` 加入 `GOPRIVATE`。
+Authnly 已公开发布，可直接安装，无需配置 `GOPRIVATE` 或 GitHub 凭据。
 
 ## 基本用法
 
@@ -369,3 +374,7 @@ Cookie 写入原始 token，不拼 Header 前缀。正 TTL 设置浏览器期限
 不轮换 refresh 时，同一 refresh token 的并发刷新也会先原子占用，未取得执行权的请求不修改 access。完成后重新激活该 refresh；失败时使用条件更新释放占用，不覆盖并发撤销。若进程中断或存储故障导致无法释放，占用保持不可用，需要重新登录。
 
 Session 序列化会拒绝可见对象图中的循环引用并返回 JSON 错误，包括 Session 自引用和相互引用；自定义 JSON/Text marshaler 仍负责自身的编码逻辑。
+
+## 开源许可证
+
+Authnly 采用 [MIT License](LICENSE) 开源许可证。
