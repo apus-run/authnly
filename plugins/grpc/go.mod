@@ -3,7 +3,7 @@ module github.com/apus-run/authnly/plugins/grpc
 go 1.25.0
 
 require (
-	github.com/apus-run/authnly v0.1.0
+	github.com/apus-run/authnly v0.1.1
 	google.golang.org/grpc v1.81.0
 )
 

@@ -37,13 +37,13 @@ audit    将认证事件转换为结构化审计记录
 需要 Go 1.25 或更高版本。在项目的 Go Module 中安装核心库：
 
 ```bash
-go get github.com/apus-run/authnly@v0.1.0
+go get github.com/apus-run/authnly@v0.1.1
 ```
 
 使用 gRPC 时，可单独安装拦截器模块，它会自动引入同版本的核心库：
 
 ```bash
-go get github.com/apus-run/authnly/plugins/grpc@v0.1.0
+go get github.com/apus-run/authnly/plugins/grpc@v0.1.1
 ```
 
 Authnly 已公开发布，可直接安装，无需配置 `GOPRIVATE` 或 GitHub 凭据。
