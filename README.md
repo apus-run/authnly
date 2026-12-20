@@ -35,32 +35,28 @@ audit    将认证事件转换为结构化审计记录
 
 ## 升级到 v0.2.0
 
-当前 `main` 分支面向 v0.2.0，根模块和 `plugins/grpc` 均需要 **Go 1.27 或更高版本**。现有应用可继续使用 Authnly 的导入路径、配置选项和公开 API，无需迁移存储数据。
+从 v0.2.0 起，根模块和 `plugins/grpc` 均需要 **Go 1.27 或更高版本**。现有应用可继续使用 Authnly 的导入路径、配置选项和公开 API，无需迁移存储数据。
 
 - `token` 复用 `gala/components/token` 生成随机令牌和签发、解析 JWT。默认仍生成 16 位 simple 令牌，UUID 仍使用 v4，JWT 保留原有的 `data` 字段和默认签发者 `hurry-app`。
 - HTTP 和 Gin 中间件共用 `gala/components/authn` 的认证流程。两者仍通过 `core.Manager` 查询服务端登录态，只接受有效的 access 令牌。刷新、撤销、Nonce 和 Session 继续由 Authnly 管理。
 
 ## 安装
 
-在应用的 Go Module 中安装最新正式版（当前为 v0.1.1）。
+在应用的 Go Module 中安装 Authnly v0.2.0。
 
 ```bash
-go get github.com/apus-run/authnly@latest
+go get github.com/apus-run/authnly@v0.2.0
 ```
 
-使用 gRPC 时，可单独安装拦截器模块，它会自动引入所需的核心库。
+使用 gRPC 时，可单独安装拦截器模块，它会自动引入 Authnly v0.2.0。
 
 ```bash
-go get github.com/apus-run/authnly/plugins/grpc@latest
+go get github.com/apus-run/authnly/plugins/grpc@v0.2.0
 ```
 
 Authnly 已公开发布，可直接安装，无需配置 `GOPRIVATE` 或 GitHub 凭据。
 
-要在发布前试用 v0.2.0，可在应用目录中将两个模块固定到[同一次重构提交](https://github.com/apus-run/authnly/commit/81e4c487b74fe1d9e72a486a33318f665e2ba1d8)。这样可以避免公共 Go 代理缓存的 `@main` 指向旧版。
-
-```bash
-go get github.com/apus-run/authnly@81e4c487b74f github.com/apus-run/authnly/plugins/grpc@81e4c487b74f
-```
+查看 v0.2.0 的 [核心 API](https://pkg.go.dev/github.com/apus-run/authnly@v0.2.0/core)、[令牌 API](https://pkg.go.dev/github.com/apus-run/authnly@v0.2.0/token) 和 [gRPC 拦截器 API](https://pkg.go.dev/github.com/apus-run/authnly/plugins/grpc@v0.2.0)。
 
 ## 基本用法
 
