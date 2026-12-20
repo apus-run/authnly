@@ -1,5 +1,5 @@
-github.com/apus-run/authnly v0.2.0 h1:wJwxXSPy3ozpiQxN42W4LxIzLmIDAuJUQx5Vbo4OcdY=
-github.com/apus-run/authnly v0.2.0/go.mod h1:ioiXDvG3Zk+buvu0P1aJEumhUVcHHC74wFP40vDmmf4=
+github.com/apus-run/authnly v0.2.1 h1:nELw4q+p3HmPGQ8eaa6Unkc2mlTafrXawTHvJxlH1VQ=
+github.com/apus-run/authnly v0.2.1/go.mod h1:+xOYaLolSrMVGXtK9Qg76/6UAaMPTHnv7lf0FdOOPsI=
 github.com/cespare/xxhash/v2 v2.3.0 h1:UL815xU9SqsFlibzuggzjXhog7bL6oX9BbNZnL2UFvs=
 github.com/cespare/xxhash/v2 v2.3.0/go.mod h1:VGX0DQ3Q6kWi7AoAeZDth3/j3BFtOZR5XLFGgcrjCOs=
 github.com/go-logr/logr v1.4.3 h1:CjnDlHq8ikf6E492q6eKboGOC0T8CDaOvkHCIg8idEI=
