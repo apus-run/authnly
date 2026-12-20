@@ -1113,7 +1113,7 @@ func (a *app) clearAuthCookies(c *gin.Context) error {
 func (a *app) render(c *gin.Context, name string, data gin.H) {
 	c.Header("Content-Type", "text/html; charset=utf-8")
 	if err := a.templates.ExecuteTemplate(c.Writer, name, data); err != nil {
-		c.Error(err)
+		_ = c.Error(err)
 	}
 }
 

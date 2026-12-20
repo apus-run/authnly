@@ -58,8 +58,8 @@ func main() {
 	fmt.Printf("  Role:       %s\n", claims.Data.Role)
 	fmt.Printf("  Device:     %s\n", claims.Data.Device)
 	fmt.Printf("  Version:    %d\n", claims.Data.Version)
-	fmt.Printf("  ExpiresAt:  %s\n", claims.ExpiresAt.Time.Format("2006-01-02 15:04:05"))
-	fmt.Printf("  IssuedAt:   %s\n", claims.IssuedAt.Time.Format("2006-01-02 15:04:05"))
+	fmt.Printf("  ExpiresAt:  %s\n", claims.ExpiresAt.Format("2006-01-02 15:04:05"))
+	fmt.Printf("  IssuedAt:   %s\n", claims.IssuedAt.Format("2006-01-02 15:04:05"))
 	fmt.Println()
 
 	// 5. 验证 Token

@@ -1,5 +1,6 @@
 # Authnly
 
+[![CI/CD](https://github.com/apus-run/authnly/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/apus-run/authnly/actions/workflows/ci.yml)
 [![Go Reference](https://pkg.go.dev/badge/github.com/apus-run/authnly.svg)](https://pkg.go.dev/github.com/apus-run/authnly)
 [![Go Report Card](https://goreportcard.com/badge/github.com/apus-run/authnly)](https://goreportcard.com/report/github.com/apus-run/authnly)
 [![GitHub Release](https://img.shields.io/github/v/release/apus-run/authnly?label=release)](https://github.com/apus-run/authnly/releases/latest)
@@ -374,6 +375,12 @@ Cookie 写入原始 token，不拼 Header 前缀。正 TTL 设置浏览器期限
 不轮换 refresh 时，同一 refresh token 的并发刷新也会先原子占用，未取得执行权的请求不修改 access。完成后重新激活该 refresh；失败时使用条件更新释放占用，不覆盖并发撤销。若进程中断或存储故障导致无法释放，占用保持不可用，需要重新登录。
 
 Session 序列化会拒绝可见对象图中的循环引用并返回 JSON 错误，包括 Session 自引用和相互引用；自定义 JSON/Text marshaler 仍负责自身的编码逻辑。
+
+## CI/CD
+
+GitHub Actions 在 `main` 分支推送和 Pull Request 时，使用 Go 1.25.x 与最新稳定版分别检查根模块和 `plugins/grpc`，包括依赖一致性、格式、编译、静态分析和竞态测试。gRPC 模块还会通过临时 Go Workspace 与当前核心代码进行集成测试。漏洞扫描提供独立的依赖风险告警。
+
+推送 `vX.Y.Z` 或 `plugins/grpc/vX.Y.Z` 版本标签时，工作流将在检查通过后验证公共代理安装和 MIT 许可证，并创建对应的 GitHub Release。
 
 ## 开源许可证
 

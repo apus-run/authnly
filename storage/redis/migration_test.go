@@ -19,7 +19,9 @@ func TestLegacySessionMigrationDoesNotResurrectExpiredData(t *testing.T) {
 		t.Fatal(err)
 	}
 	oldKey := "bt:session:login:alice"
-	mr.Set(oldKey, string(raw))
+	if err := mr.Set(oldKey, string(raw)); err != nil {
+		t.Fatal(err)
+	}
 	mr.SetTTL(oldKey, time.Hour)
 	got, found, err := s.GetSession(ctx, session.Subject)
 	if err != nil || !found || got.Data["value"] != "legacy" {
@@ -53,9 +55,14 @@ func TestLegacyCollidingSubjectsRemainIsolated(t *testing.T) {
 	a := core.NewSessionForSubject(core.LoginSubject{LoginType: "a:b", LoginID: "c"})
 	b := core.NewSessionForSubject(core.LoginSubject{LoginType: "a", LoginID: "b:c"})
 	b.Set("owner", "b")
-	raw, _ := json.Marshal(b)
+	raw, err := json.Marshal(b)
+	if err != nil {
+		t.Fatal(err)
+	}
 	oldKey := "bt:session:a:b:c"
-	mr.Set(oldKey, string(raw))
+	if err := mr.Set(oldKey, string(raw)); err != nil {
+		t.Fatal(err)
+	}
 	if _, found, err := s.GetSession(ctx, a.Subject); err != nil || found {
 		t.Fatal("legacy key granted another subject's session")
 	}
@@ -81,7 +88,9 @@ func TestLegacyConsumedMarkerIsReadAndCannotResetByRenew(t *testing.T) {
 	if err := s.SaveTokenState(ctx, n, time.Hour); err != nil {
 		t.Fatal(err)
 	}
-	mr.Set("bt:token:key:consumed", "1")
+	if err := mr.Set("bt:token:key:consumed", "1"); err != nil {
+		t.Fatal(err)
+	}
 	mr.SetTTL("bt:token:key:consumed", time.Hour)
 	snapshot, found, err := s.GetTokenState(ctx, "key")
 	if err != nil || !found || !snapshot.IsConsumed() {

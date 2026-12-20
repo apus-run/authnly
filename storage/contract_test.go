@@ -403,7 +403,7 @@ type splitConsumer struct {
 }
 
 func (s *splitConsumer) ConsumeTokenState(c context.Context, k core.TokenValue) (*core.TokenState, bool, error) {
-	snapshot, found, err := s.Store.GetTokenState(c, k)
+	snapshot, found, err := s.GetTokenState(c, k)
 	s.readers.Done()
 	s.readers.Wait()
 	if err != nil || !found {
@@ -412,7 +412,7 @@ func (s *splitConsumer) ConsumeTokenState(c context.Context, k core.TokenValue) 
 	next := snapshot.Clone()
 	next.MarkConsumed(time.Now())
 	s.writes.Lock()
-	err = s.Store.SaveTokenState(c, next, time.Minute)
+	err = s.SaveTokenState(c, next, time.Minute)
 	s.writes.Unlock()
 	return snapshot, found, err
 }
