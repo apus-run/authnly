@@ -35,7 +35,7 @@ audit    将认证事件转换为结构化审计记录
 
 ## 升级到 v0.2.0
 
-从 v0.2.0 起，根模块和 `plugins/grpc` 均需要 **Go 1.27 或更高版本**。现有应用可继续使用 Authnly 的导入路径、配置选项和公开 API，无需迁移存储数据。
+v0.2.0 要求 Go 1.27 或更高版本。为包含标准库安全修复，当前 `main` 分支的根模块和 `plugins/grpc` 均要求 **Go 1.27.5 或更高版本**。现有应用可继续使用 Authnly 的导入路径、配置选项和公开 API，无需迁移存储数据。
 
 - `token` 复用 `gala/components/token` 生成随机令牌和签发、解析 JWT。默认仍生成 16 位 simple 令牌，UUID 仍使用 v4，JWT 保留原有的 `data` 字段和默认签发者 `hurry-app`。
 - HTTP 和 Gin 中间件共用 `gala/components/authn` 的认证流程。两者仍通过 `core.Manager` 查询服务端登录态，只接受有效的 access 令牌。刷新、撤销、Nonce 和 Session 继续由 Authnly 管理。
@@ -395,7 +395,7 @@ Session 序列化会拒绝可见对象图中的循环引用并返回 JSON 错误
 
 ## CI/CD
 
-GitHub Actions 在 `main` 分支推送和 Pull Request 时，使用 Go 1.27.x 与最新稳定版分别检查根模块和 `plugins/grpc`，包括依赖一致性、格式、编译、静态分析和竞态测试。gRPC 模块还会通过临时 Go Workspace 与当前核心代码进行集成测试。漏洞扫描提供独立的依赖风险告警。
+GitHub Actions 在 `main` 分支推送和 Pull Request 时，使用 Go 1.27.x 与最新稳定版分别检查根模块和 `plugins/grpc`，包括依赖一致性、格式、编译、静态分析和竞态测试。gRPC 模块还会通过临时 Go Workspace 与当前核心代码进行集成测试。`govulncheck` 按静态调用图检查可达的漏洞，并单独列出仅在导入包或模块中发现的告警。扫描结果不阻断 CI。
 
 推送 `vX.Y.Z` 或 `plugins/grpc/vX.Y.Z` 版本标签时，工作流将在检查通过后验证公共代理安装和 MIT 许可证，并创建对应的 GitHub Release。
 

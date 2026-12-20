@@ -88,10 +88,10 @@ jobs:
           working-directory: ${{ matrix.module.dir }}
           args: --config=${{ github.workspace }}/.golangci.yml
 
-      - name: Dependency vulnerability report (advisory)
+      - name: Check reachable vulnerabilities and report dependency findings (advisory)
         if: matrix.go == 'stable'
         continue-on-error: true
-        run: go run golang.org/x/vuln/cmd/govulncheck@v1.1.4 -scan=package ./...
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 -scan=symbol -show=verbose ./...
 
       - name: Test gRPC against current core
         if: matrix.module.name == 'grpc'
