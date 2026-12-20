@@ -56,10 +56,10 @@ go get github.com/apus-run/authnly/plugins/grpc@latest
 
 Authnly 已公开发布，可直接安装，无需配置 `GOPRIVATE` 或 GitHub 凭据。
 
-要在发布前试用 v0.2.0，可在应用目录中同时指定两个模块的开发分支。
+要在发布前试用 v0.2.0，可在应用目录中将两个模块固定到[同一次重构提交](https://github.com/apus-run/authnly/commit/81e4c487b74fe1d9e72a486a33318f665e2ba1d8)。这样可以避免公共 Go 代理缓存的 `@main` 指向旧版。
 
 ```bash
-go get github.com/apus-run/authnly@main github.com/apus-run/authnly/plugins/grpc@main
+go get github.com/apus-run/authnly@81e4c487b74f github.com/apus-run/authnly/plugins/grpc@81e4c487b74f
 ```
 
 ## 基本用法
