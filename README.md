@@ -46,21 +46,21 @@ v0.2.1 是安全补丁版本。根模块和 `plugins/grpc` 均要求 **Go 1.27.5
 
 ## 安装
 
-在应用的 Go Module 中安装或升级到 Authnly v0.2.1。
+在应用的 Go Module 中安装或升级到最新稳定版。
 
 ```bash
-go get github.com/apus-run/authnly@v0.2.1
+go get github.com/apus-run/authnly@latest
 ```
 
-使用 gRPC 时，可单独安装拦截器模块，它会自动引入 Authnly v0.2.1。
+使用 gRPC 时，可单独安装拦截器模块，它会自动引入所需版本的 Authnly。
 
 ```bash
-go get github.com/apus-run/authnly/plugins/grpc@v0.2.1
+go get github.com/apus-run/authnly/plugins/grpc@latest
 ```
 
 Authnly 已公开发布，可直接安装，无需配置 `GOPRIVATE` 或 GitHub 凭据。
 
-查看 v0.2.1 的 [核心 API](https://pkg.go.dev/github.com/apus-run/authnly@v0.2.1/core)、[令牌 API](https://pkg.go.dev/github.com/apus-run/authnly@v0.2.1/token) 和 [gRPC 拦截器 API](https://pkg.go.dev/github.com/apus-run/authnly/plugins/grpc@v0.2.1)。
+查看 [核心 API](https://pkg.go.dev/github.com/apus-run/authnly/core)、[令牌 API](https://pkg.go.dev/github.com/apus-run/authnly/token) 和 [gRPC 拦截器 API](https://pkg.go.dev/github.com/apus-run/authnly/plugins/grpc)。如需固定版本，可将 `@latest` 换成 `@v0.2.1` 等已发布版本。
 
 ## 基本用法
 
@@ -399,7 +399,7 @@ Session 序列化会拒绝可见对象图中的循环引用并返回 JSON 错误
 
 ## CI/CD
 
-GitHub Actions 在推送到 `main`、向 `main` 提交 Pull Request 或推送版本标签时，使用 Go 1.27.x 与最新稳定版分别检查根模块和 `plugins/grpc`，包括依赖一致性、格式、编译、静态分析和竞态测试。gRPC 模块还会通过临时 Go Workspace 与当前核心代码进行集成测试。
+推送到 `main` 和向 `main` 提交 Pull Request 会自动运行 CI。手动发布时会针对本次选定的提交重新运行同一套检查。工作流使用 Go 1.27.x 与最新稳定版分别检查根模块和 `plugins/grpc`，包括依赖一致性、格式、编译、静态分析和竞态测试。gRPC 模块还会通过临时 Go Workspace 与当前核心代码进行集成测试。
 
 **四个矩阵任务都必须通过 `govulncheck`。** 任一模块在任一 Go 版本上发现静态调用图可达的已知漏洞，或扫描命令执行失败，CI 都会失败。仅在导入包或依赖模块中发现、没有可达调用路径的告警会列入日志，不阻断发布。
 
@@ -415,7 +415,17 @@ GitHub Actions 在推送到 `main`、向 `main` 提交 Pull Request 或推送版
 )
 ```
 
-推送 `vX.Y.Z` 或 `plugins/grpc/vX.Y.Z` 标签后，只有全部检查通过，工作流才会验证公共代理安装和 MIT 许可证，并创建 GitHub Release。请先确认待发布提交的 CI 已通过再推送标签。工作流失败不会撤销已推送的 Git 标签，Go 代理仍可能收录该版本。
+### 手动发布
+
+1. 在 GitHub 打开 [Actions → Release](https://github.com/apus-run/authnly/actions/workflows/release.yml)，点击 **Run workflow**，选择 `main`。
+2. 在 `version` 填写两个模块共用的新版本号，例如 `v0.2.2` 或 `v0.3.0-rc.1`。默认勾选 `dry_run`，只执行演练，不会推送提交、标签或创建 Release。
+3. 正式发布时取消勾选 `dry_run` 并运行。工作流会重新执行所有检查，只有本次检查通过才会发布。
+
+四个 CI 任务通过后，工作流在临时 Git 仓库中生成根模块的版本和校验和，将 gRPC 的依赖更新到该版本，再次编译、测试和扫描 gRPC。检查失败时不会推送任何标签。
+
+正式发布会将 gRPC 依赖更新提交与 `vX.Y.Z`、`plugins/grpc/vX.Y.Z` 两个标签一起原子推送。如果 `main` 已前进或标签已存在，发布会停止。随后工作流验证两个模块都可通过公共 Go 代理匿名安装、编译且包含 MIT 许可证，再创建两个 GitHub Release。预发布版本不会设为 Latest。
+
+**请勿手动推送版本标签。** 标签推送不再触发发布，Go 公共代理仍可直接收录标签。若标签已推送而后续安装验证或 Release 创建失败，请在原运行中选择 **Re-run failed jobs** 重试，避免移动或复用已发布的标签。
 
 ## 开源许可证
 

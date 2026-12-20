@@ -1,0 +1,127 @@
+name: Release
+run-name: ${{ inputs.dry_run && 'Rehearse' || 'Publish' }} Authnly ${{ inputs.version }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version for both Go modules (e.g. v0.2.2 or v0.3.0-rc.1)'
+        required: true
+        type: string
+      dry_run:
+        description: 'Run all checks without publishing'
+        required: true
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: authnly-release
+  cancel-in-progress: false
+
+env:
+  VERSION: ${{ inputs.version }}
+  GOWORK: 'off'
+  CGO_ENABLED: '1'
+
+jobs:
+  checks:
+    uses: ./.github/workflows/ci.yml
+
+  candidate:
+    name: Verify the versioned gRPC dependency
+    needs: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      patch: ${{ steps.prepare.outputs.patch }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-go@v7.1.0
+        with:
+          go-version: stable
+          cache: false
+      - name: Prepare and test both modules before publication
+        id: prepare
+        run: bash .github/scripts/release-candidate.sh
+
+  tag:
+    name: Push the tested module pair
+    needs: [checks, candidate]
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && !inputs.dry_run
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Commit the dependency update and push both tags atomically
+        env:
+          PATCH: ${{ needs.candidate.outputs.patch }}
+        run: |
+          printf '%s' "$PATCH" | base64 --decode | git apply --index
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m "release: depend on Authnly $VERSION in plugins/grpc" -- plugins/grpc/go.mod plugins/grpc/go.sum
+          git tag -a "$VERSION" -m "Authnly $VERSION"
+          git tag -a "plugins/grpc/$VERSION" -m "Authnly gRPC $VERSION"
+          git push --atomic origin HEAD:refs/heads/main "refs/tags/$VERSION" "refs/tags/plugins/grpc/$VERSION"
+
+  release:
+    name: Verify public installation and publish GitHub Releases
+    needs: tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/setup-go@v7.1.0
+        with:
+          go-version: stable
+          cache: false
+      - name: Check anonymous downloads, builds and licenses
+        env:
+          GOPROXY: https://proxy.golang.org
+          GOSUMDB: sum.golang.org
+          GOPRIVATE: ''
+          GOAUTH: 'off'
+        run: |
+          for suffix in '' /plugins/grpc; do
+            module="github.com/apus-run/authnly$suffix"
+            cd "$(mktemp -d)"
+            go mod init example.com/authnly-release-check
+            for delay in 2 5 10 20 40 0; do
+              go get "$module@$VERSION" && break
+              if [[ "$delay" == 0 ]]; then exit 1; fi
+              sleep "$delay"
+            done
+            test "$(go list -m -f '{{.Version}}' "$module")" = "$VERSION"
+            test "$(go list -m -f '{{.Version}}' github.com/apus-run/authnly)" = "$VERSION"
+            go mod verify
+            go build "github.com/apus-run/authnly${suffix:-/core}"
+            grep -Fx 'MIT License' "$(go list -m -f '{{.Dir}}' "$module")/LICENSE"
+          done
+      - name: Publish both releases from existing tags
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          prerelease=false
+          if [[ "$VERSION" == *-* ]]; then prerelease=true; fi
+          for tag in "plugins/grpc/$VERSION" "$VERSION"; do
+            if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+              continue
+            fi
+            latest=false
+            title="Authnly gRPC $VERSION"
+            if [[ "$tag" == "$VERSION" ]]; then
+              title="Authnly $VERSION"
+              if [[ "$prerelease" == false ]]; then latest=true; fi
+            fi
+            gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag \
+              --title "$title" --generate-notes --latest="$latest" --prerelease="$prerelease"
+          done

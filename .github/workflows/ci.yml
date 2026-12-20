@@ -3,12 +3,10 @@ name: CI/CD
 on:
   push:
     branches: [main]
-    tags:
-      - 'v*'
-      - 'plugins/grpc/v*'
   pull_request:
     branches: [main]
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
@@ -100,79 +98,3 @@ jobs:
             GOWORK= go work init "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/plugins/grpc"
           )
           GOWORK="$workspace_dir/go.work" go test -race -shuffle=on -count=1 ./...
-
-  release:
-    name: Verify and publish release
-    needs: checks
-    if: github.event_name == 'push' && github.ref_type == 'tag' && needs.checks.result == 'success'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: write
-
-    steps:
-      - name: Set up Go
-        uses: actions/setup-go@v7.1.0
-        with:
-          go-version: stable
-          cache: false
-
-      - name: Verify tagged module installation
-        id: module
-        env:
-          GOPROXY: https://proxy.golang.org
-          GOSUMDB: sum.golang.org
-          GOPRIVATE: ''
-          GOAUTH: 'off'
-        run: |
-          case "$GITHUB_REF_NAME" in
-            plugins/grpc/v*)
-              module=github.com/apus-run/authnly/plugins/grpc
-              package="$module"
-              version="${GITHUB_REF_NAME#plugins/grpc/}"
-              title="Authnly gRPC $version"
-              latest=false
-              ;;
-            v*)
-              module=github.com/apus-run/authnly
-              package="$module/core"
-              version="$GITHUB_REF_NAME"
-              title="Authnly $version"
-              latest=true
-              ;;
-          esac
-
-          prerelease=false
-          if [[ "$version" == *-* ]]; then
-            prerelease=true
-            latest=false
-          fi
-
-          cd "$(mktemp -d)"
-          go mod init example.com/authnly-release-check
-          go get "$module@$version"
-          go mod verify
-          go build "$package"
-          module_dir="$(go list -m -f '{{.Dir}}' "$module")"
-          grep -Fx 'MIT License' "$module_dir/LICENSE"
-
-          printf 'title=%s\nlatest=%s\nprerelease=%s\n' "$title" "$latest" "$prerelease" >> "$GITHUB_OUTPUT"
-
-      - name: Publish GitHub Release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TITLE: ${{ steps.module.outputs.title }}
-          RELEASE_LATEST: ${{ steps.module.outputs.latest }}
-          RELEASE_PRERELEASE: ${{ steps.module.outputs.prerelease }}
-        run: |
-          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
-            echo "Release $GITHUB_REF_NAME already exists."
-          else
-            gh release create "$GITHUB_REF_NAME" \
-              --repo "$GITHUB_REPOSITORY" \
-              --verify-tag \
-              --title "$RELEASE_TITLE" \
-              --generate-notes \
-              --latest="$RELEASE_LATEST" \
-              --prerelease="$RELEASE_PRERELEASE"
-          fi
