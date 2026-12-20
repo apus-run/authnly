@@ -33,30 +33,34 @@ audit    将认证事件转换为结构化审计记录
 - **第二阶段扩展**：RefreshToken、Nonce 防重放、在线 token 查询与按设备踢下线、DistributedSession、`AsyncEventBus`、`rbac` helper——全部通过 `core.Manager` 的方法直接调用。
 - **第三阶段适配与审计**：`plugins/grpc`（server + client 拦截器）、`audit`（结构化审计监听器，默认 slog 输出）。
 
-## 升级到 v0.2.0
+## 升级到 v0.2.1
 
-v0.2.0 要求 Go 1.27 或更高版本。为包含标准库安全修复，当前 `main` 分支的根模块和 `plugins/grpc` 均要求 **Go 1.27.5 或更高版本**。现有应用可继续使用 Authnly 的导入路径、配置选项和公开 API，无需迁移存储数据。
+v0.2.1 是安全补丁版本。根模块和 `plugins/grpc` 均要求 **Go 1.27.5 或更高版本**。请同步更新本地和 CI 工具链，升级依赖后重新构建并部署应用，以包含标准库和网络依赖的修复。公开 API 和存储结构保持兼容。
+
+本次补丁将两个模块的 `golang.org/x/net` 升至 v0.64.0，根模块的 `quic-go` 升至 v0.59.1，gRPC 子模块的 `google.golang.org/grpc` 升至 v1.83.2。
+
+### v0.2 系列的兼容性
 
 - `token` 复用 `gala/components/token` 生成随机令牌和签发、解析 JWT。默认仍生成 16 位 simple 令牌，UUID 仍使用 v4，JWT 保留原有的 `data` 字段和默认签发者 `hurry-app`。
 - HTTP 和 Gin 中间件共用 `gala/components/authn` 的认证流程。两者仍通过 `core.Manager` 查询服务端登录态，只接受有效的 access 令牌。刷新、撤销、Nonce 和 Session 继续由 Authnly 管理。
 
 ## 安装
 
-在应用的 Go Module 中安装 Authnly v0.2.0。
+在应用的 Go Module 中安装或升级到 Authnly v0.2.1。
 
 ```bash
-go get github.com/apus-run/authnly@v0.2.0
+go get github.com/apus-run/authnly@v0.2.1
 ```
 
-使用 gRPC 时，可单独安装拦截器模块，它会自动引入 Authnly v0.2.0。
+使用 gRPC 时，可单独安装拦截器模块，它会自动引入 Authnly v0.2.1。
 
 ```bash
-go get github.com/apus-run/authnly/plugins/grpc@v0.2.0
+go get github.com/apus-run/authnly/plugins/grpc@v0.2.1
 ```
 
 Authnly 已公开发布，可直接安装，无需配置 `GOPRIVATE` 或 GitHub 凭据。
 
-查看 v0.2.0 的 [核心 API](https://pkg.go.dev/github.com/apus-run/authnly@v0.2.0/core)、[令牌 API](https://pkg.go.dev/github.com/apus-run/authnly@v0.2.0/token) 和 [gRPC 拦截器 API](https://pkg.go.dev/github.com/apus-run/authnly/plugins/grpc@v0.2.0)。
+查看 v0.2.1 的 [核心 API](https://pkg.go.dev/github.com/apus-run/authnly@v0.2.1/core)、[令牌 API](https://pkg.go.dev/github.com/apus-run/authnly@v0.2.1/token) 和 [gRPC 拦截器 API](https://pkg.go.dev/github.com/apus-run/authnly/plugins/grpc@v0.2.1)。
 
 ## 基本用法
 
