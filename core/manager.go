@@ -171,11 +171,10 @@ func (m *Manager) GetTokenState(ctx context.Context, token TokenValue) (*TokenSt
 
 func (m *Manager) getTokenState(ctx context.Context, token TokenValue, allowAutoRenew bool) (*TokenState, error) {
 	ctx = normalizeContext(ctx)
-	token = TokenValue(strings.TrimSpace(string(token)))
-	if token == "" {
+	key := storeKey(token)
+	if key == "" {
 		return nil, ErrEmptyToken
 	}
-	key := storeKey(token)
 
 	state, ok, err := m.store.GetTokenState(ctx, key)
 	if err != nil {

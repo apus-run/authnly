@@ -3,7 +3,6 @@ package storage_test
 import (
 	"context"
 	"errors"
-
 	"testing"
 	"time"
 
@@ -162,6 +161,13 @@ func TestBorrowedTokenIsolation(t *testing.T) {
 			state.Metadata[0] = 'x'
 			state.Token = "other"
 			*state.ExpiresAt = time.Time{}
+		}
+		// An old Store can omit all three defaults.
+		s.state.Kind, s.state.Status, s.state.LoginType = "", "", ""
+		auth, err := plugins.Authenticate(ctx, m, " access ")
+		must(t, err)
+		if auth.Token != "access" || auth.LoginType != "login" || auth.Kind != core.TokenKindAccess {
+			t.Fatalf("legacy state: %+v", auth)
 		}
 		if _, err := m.GetTokenState(ctx, " \t "); !errors.Is(err, core.ErrEmptyToken) {
 			t.Fatal(err)
