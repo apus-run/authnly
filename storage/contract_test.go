@@ -30,24 +30,31 @@ func must(t *testing.T, err error) {
 	}
 }
 func stores(t *testing.T, f func(*testing.T, core.Store)) {
+	storesWithClock(t, core.DefaultRuntime(), func(t *testing.T, s core.Store, _ func(time.Duration)) { f(t, s) })
+}
+
+func storesWithClock(t *testing.T, clock core.Runtime, f func(*testing.T, core.Store, func(time.Duration))) {
 	for _, name := range []string{"memory", "redis", "database"} {
 		t.Run(name, func(t *testing.T) {
 			var s core.Store
+			advance := func(time.Duration) {}
 			switch name {
 			case "memory":
-				s = memory.NewStore()
+				s = memory.NewStore(memory.WithRuntime(clock))
 			case "redis":
-				p, e := rdb.NewRDB("redis://" + miniredis.RunT(t).Addr())
+				server := miniredis.RunT(t)
+				advance = server.FastForward
+				p, e := rdb.NewRDB("redis://" + server.Addr())
 				must(t, e)
-				s = redisstore.NewStore(p)
+				s = redisstore.NewStore(p, redisstore.WithRuntime(clock))
 			case "database":
 				p, e := db.NewDB(sqlite.Open(filepath.Join(t.TempDir(), "test.db")))
 				must(t, e)
-				d := dbstore.NewStore(p)
+				d := dbstore.NewStore(p, dbstore.WithRuntime(clock))
 				must(t, d.Migrate(ctx))
 				s = d
 			}
-			f(t, s)
+			f(t, s, advance)
 		})
 	}
 }
@@ -236,14 +243,15 @@ func TestNonRotatingRefreshSingleSession(t *testing.T) {
 }
 
 func TestCASRejectsChangedSnapshot(t *testing.T) {
-	stores(t, func(t *testing.T, s core.Store) {
+	now := time.Now().UTC()
+	storesWithClock(t, core.Runtime{Now: func() time.Time { return now }}, func(t *testing.T, s core.Store, advance func(time.Duration)) {
 		original := state()
 		must(t, s.SaveTokenState(ctx, original, time.Hour))
 		expected, _, err := s.GetTokenState(ctx, original.Token)
 		must(t, err)
 		changed := expected.Clone()
 		changed.Device = "new-device"
-		must(t, s.SaveTokenState(ctx, changed, time.Hour))
+		must(t, s.SaveTokenState(ctx, changed, time.Minute))
 		next := expected.Clone()
 		next.Touch(time.Now())
 		updated, err := s.(core.AtomicStore).CompareAndSwapTokenState(ctx, expected, next, time.Hour)
@@ -255,6 +263,13 @@ func TestCASRejectsChangedSnapshot(t *testing.T) {
 		must(t, err)
 		if !found || got.Device != "new-device" {
 			t.Fatalf("newer state lost: %+v", got)
+		}
+		now = now.Add(time.Minute)
+		advance(time.Minute)
+		_, found, err = s.GetTokenState(ctx, original.Token)
+		must(t, err)
+		if found {
+			t.Fatal("stale update extended the shorter TTL")
 		}
 	})
 }

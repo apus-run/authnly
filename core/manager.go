@@ -178,8 +178,24 @@ func (m *Manager) getTokenState(ctx context.Context, token TokenValue, allowAuto
 				ttl = 0
 			}
 		}
-		if err := m.updateTokenState(ctx, expected, state, ttl); err != nil {
+		updated, err := m.tryUpdateTokenState(ctx, expected, state, ttl)
+		if err != nil {
 			return nil, err
+		}
+		if !updated {
+			// A concurrent renew may have won. Revalidate once without writing
+			// again, and never follow the key to a different login.
+			current, err := m.getTokenState(ctx, token, false)
+			if errors.Is(err, ErrTokenNotFound) {
+				return nil, ErrTokenInvalid
+			}
+			if err != nil {
+				return nil, err
+			}
+			if current.Kind != TokenKindAccess || current.Subject() != expected.Subject() || !current.CreatedAt.Equal(expected.CreatedAt) {
+				return nil, ErrTokenInvalid
+			}
+			return current, nil
 		}
 		if err := m.syncSessionTTL(ctx, state.Subject(), ttl); err != nil {
 			return nil, err
@@ -481,19 +497,21 @@ func ctxErr(ctx context.Context) error {
 }
 
 func (m *Manager) updateTokenState(ctx context.Context, expected, next *TokenState, ttl time.Duration) error {
+	updated, err := m.tryUpdateTokenState(ctx, expected, next, ttl)
+	if err == nil && !updated {
+		return ErrTokenInvalid
+	}
+	return err
+}
+
+func (m *Manager) tryUpdateTokenState(ctx context.Context, expected, next *TokenState, ttl time.Duration) (bool, error) {
 	if m.atomicStore != nil {
-		updated, err := m.atomicStore.CompareAndSwapTokenState(ctx, expected, next, ttl)
-		if err != nil {
-			return err
-		}
-		if !updated {
-			return ErrTokenInvalid
-		}
-		return nil
+		return m.atomicStore.CompareAndSwapTokenState(ctx, expected, next, ttl)
 	}
 	// Preserve compatibility with existing third-party stores. They must opt into
 	// AtomicStore to provide atomic read-modify-write guarantees.
-	return m.store.SaveTokenState(ctx, next, ttl)
+	err := m.store.SaveTokenState(ctx, next, ttl)
+	return err == nil, err
 }
 
 func (m *Manager) consumeTokenState(ctx context.Context, token TokenValue, kind TokenKind) (*TokenState, bool, error) {
