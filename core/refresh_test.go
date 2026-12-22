@@ -3,6 +3,8 @@ package core_test
 import (
 	"context"
 	"errors"
+	"fmt"
+	"reflect"
 	"sync"
 	"testing"
 	"time"
@@ -183,26 +185,41 @@ func TestRefreshConfigPartialTimeoutPreservesSecurityDefaults(t *testing.T) {
 	}
 }
 
-func TestRefreshIssuedEventDoesNotPublishRefreshToken(t *testing.T) {
-	ctx := context.Background()
-	store := memory.NewStore()
-	eventBus := core.NewEventBus()
-	var refreshIssued core.Event
-	eventBus.Register(core.ListenerFunc(func(_ context.Context, event core.Event) error {
-		if event.Type == core.EventRefreshIssued {
-			refreshIssued = event
-		}
-		return nil
-	}))
-	manager := core.NewManager(store, core.WithEventBus(eventBus))
-	if _, err := manager.LoginWithRefresh(ctx, "1001", "access-1", "refresh-1"); err != nil {
-		t.Fatalf("LoginWithRefresh failed: %v", err)
-	}
-	if refreshIssued.Type != core.EventRefreshIssued {
-		t.Fatal("refresh issued event was not published")
-	}
-	if refreshIssued.Token == "refresh-1" {
-		t.Fatal("refresh issued event leaked refresh token")
+func TestRefreshEventsUseAccessKeys(t *testing.T) {
+	for _, rotate := range []bool{true, false} {
+		t.Run(fmt.Sprintf("rotate=%t", rotate), func(t *testing.T) {
+			bus := core.NewEventBus()
+			var got []core.Event
+			bus.Register(core.ListenerFunc(func(_ context.Context, e core.Event) error {
+				switch e.Type {
+				case core.EventRefreshIssued, core.EventRefresh, core.EventRefreshRevoked:
+					e.Time = time.Time{}
+					got = append(got, e)
+				}
+				return nil
+			}))
+			cfg := core.DefaultConfig()
+			cfg.Refresh.RotateRefreshToken = rotate
+			m := core.NewManager(memory.NewStore(), core.WithConfig(cfg), core.WithEventBus(bus))
+			ctx := t.Context()
+			if _, err := m.LoginWithRefresh(ctx, "alice", "access-1", "refresh-1"); err != nil {
+				t.Fatal(err)
+			}
+			pair, err := m.Refresh(ctx, "refresh-1", "access-2", core.WithNextRefreshToken("refresh-2"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = m.RevokeRefreshToken(ctx, pair.RefreshState.Token); err != nil {
+				t.Fatal(err)
+			}
+			event := func(kind core.EventType, access string) core.Event {
+				return core.Event{Type: kind, LoginID: "alice", LoginType: core.DefaultLoginType, Token: derivedKey(access)}
+			}
+			want := []core.Event{event(core.EventRefreshIssued, "access-1"), event(core.EventRefresh, "access-2"), event(core.EventRefreshRevoked, "access-2")}
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("unexpected refresh events: %+v", got)
+			}
+		})
 	}
 }
 

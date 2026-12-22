@@ -1,8 +1,13 @@
 package audit_test
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"log/slog"
 	"sync"
 	"testing"
 	"time"
@@ -85,7 +90,7 @@ func TestListenerCapturesLoginAndNonceEvents(t *testing.T) {
 	for _, ev := range sink.all() {
 		switch ev.Type {
 		case audit.AuditLogin:
-			sawLogin = true
+			sawLogin = ev.Token == "access-1" // Custom sinks receive the original event.
 		case audit.AuditNonceConsumed:
 			sawNonce = true
 		}
@@ -103,5 +108,31 @@ func TestListenerErrorAndPanicDoNotBreakMainFlow(t *testing.T) {
 
 	if _, err := manager.Login(context.Background(), "1001", "access-1"); err != nil {
 		t.Fatalf("Login must not fail because of audit sink error/panic: %v", err)
+	}
+}
+
+func TestSlogSinkFingerprintsCredentials(t *testing.T) {
+	for _, token := range []core.TokenValue{"", "access-SECRET", "refresh-SECRET", "nonce-SECRET"} {
+		var out bytes.Buffer
+		sink := audit.NewSlogSink(slog.New(slog.NewJSONHandler(&out, nil)))
+		event := audit.AuditEvent{Type: audit.AuditLogin, Token: token, Detail: map[string]any{"private": "hidden-DETAIL"}}
+		if err := sink.Write(t.Context(), event); err != nil {
+			t.Fatal(err)
+		}
+		var fields map[string]any
+		if err := json.Unmarshal(out.Bytes(), &fields); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := fields["token"]; ok || bytes.Contains(out.Bytes(), []byte("SECRET")) || bytes.Contains(out.Bytes(), []byte("hidden-DETAIL")) {
+			t.Fatal("raw credential or detail logged")
+		}
+		fp, ok := fields["token_fp"]
+		if token == "" {
+			if ok {
+				t.Error("unexpected fingerprint")
+			}
+		} else if fp != fmt.Sprintf("%.8x", sha256.Sum256([]byte(token))) {
+			t.Errorf("wrong fingerprint: %v", fp)
+		}
 	}
 }

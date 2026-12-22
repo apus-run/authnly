@@ -2,7 +2,10 @@ package core_test
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -11,77 +14,96 @@ import (
 	"github.com/apus-run/authnly/storage/memory"
 )
 
-// recordingStore 包装真实 Store，记录所有落库的键与序列化值，用于断言明文 token
-// 绝不出现在存储层——这是 #2“哈希落库”的核心不变量。
+// Record both regular and conditional writes, including rejected writes.
 type recordingStore struct {
-	inner     core.Store
-	persisted []string // 每次 Save 的键(state.Token) + 完整 JSON 值
-	keys      []string // Get/Consume/Delete 收到的键
+	*memory.Store
+	keys      []core.TokenValue
+	persisted []string
+	fail      error
 }
 
-func newRecordingStore() *recordingStore {
-	return &recordingStore{inner: memory.NewStore()}
+func (s *recordingStore) record(state *core.TokenState) {
+	s.keys = append(s.keys, state.Token)
+	if state.Refresh != nil {
+		s.keys = append(s.keys, state.Refresh.AccessToken)
+		if state.Refresh.RotatedFrom != "" {
+			s.keys = append(s.keys, state.Refresh.RotatedFrom)
+		}
+	}
+	blob, err := json.Marshal(state)
+	if err != nil {
+		panic(err)
+	}
+	s.persisted = append(s.persisted, string(blob))
 }
 
 func (s *recordingStore) SaveTokenState(ctx context.Context, state *core.TokenState, ttl time.Duration) error {
-	s.persisted = append(s.persisted, string(state.Token))
-	if blob, err := json.Marshal(state); err == nil {
-		s.persisted = append(s.persisted, string(blob))
+	s.record(state)
+	if s.fail != nil {
+		return s.fail
 	}
-	return s.inner.SaveTokenState(ctx, state, ttl)
+	return s.Store.SaveTokenState(ctx, state, ttl)
+}
+
+func (s *recordingStore) CompareAndSwapTokenState(ctx context.Context, before, after *core.TokenState, ttl time.Duration) (bool, error) {
+	s.record(before)
+	s.record(after)
+	return s.Store.CompareAndSwapTokenState(ctx, before, after, ttl)
 }
 
 func (s *recordingStore) GetTokenState(ctx context.Context, token core.TokenValue) (*core.TokenState, bool, error) {
-	s.keys = append(s.keys, string(token))
-	return s.inner.GetTokenState(ctx, token)
+	s.keys = append(s.keys, token)
+	return s.Store.GetTokenState(ctx, token)
 }
 
 func (s *recordingStore) ConsumeTokenState(ctx context.Context, token core.TokenValue) (*core.TokenState, bool, error) {
-	s.keys = append(s.keys, string(token))
-	return s.inner.ConsumeTokenState(ctx, token)
+	s.keys = append(s.keys, token)
+	return s.Store.ConsumeTokenState(ctx, token)
+}
+
+func (s *recordingStore) ConsumeTokenStateOfKind(ctx context.Context, token core.TokenValue, kind core.TokenKind) (*core.TokenState, bool, error) {
+	s.keys = append(s.keys, token)
+	return s.Store.ConsumeTokenStateOfKind(ctx, token, kind)
 }
 
 func (s *recordingStore) DeleteTokenState(ctx context.Context, token core.TokenValue) error {
-	s.keys = append(s.keys, string(token))
-	return s.inner.DeleteTokenState(ctx, token)
-}
-
-func (s *recordingStore) FindTokenStates(ctx context.Context, subject core.LoginSubject, kinds ...core.TokenKind) ([]*core.TokenState, error) {
-	return s.inner.FindTokenStates(ctx, subject, kinds...)
-}
-
-func (s *recordingStore) DeleteTokenStates(ctx context.Context, subject core.LoginSubject, kinds ...core.TokenKind) error {
-	return s.inner.DeleteTokenStates(ctx, subject, kinds...)
+	s.keys = append(s.keys, token)
+	return s.Store.DeleteTokenState(ctx, token)
 }
 
 func (s *recordingStore) SaveSession(ctx context.Context, session *core.Session, ttl time.Duration) error {
-	if blob, err := json.Marshal(session); err == nil {
-		s.persisted = append(s.persisted, string(blob))
+	blob, err := json.Marshal(session)
+	if err != nil {
+		return err
 	}
-	return s.inner.SaveSession(ctx, session, ttl)
+	s.persisted = append(s.persisted, string(blob))
+	return s.Store.SaveSession(ctx, session, ttl)
 }
 
-func (s *recordingStore) GetSession(ctx context.Context, subject core.LoginSubject) (*core.Session, bool, error) {
-	return s.inner.GetSession(ctx, subject)
+func derivedKey(plain string) core.TokenValue {
+	return core.TokenValue(fmt.Sprintf("%x", sha256.Sum256([]byte(plain))))
 }
 
-func (s *recordingStore) DeleteSession(ctx context.Context, subject core.LoginSubject) error {
-	return s.inner.DeleteSession(ctx, subject)
-}
-
-// assertNoPlaintext 断言给定明文 token 未出现在任何落库的键或值中。
 func (s *recordingStore) assertNoPlaintext(t *testing.T, plaintexts ...string) {
 	t.Helper()
+	want := map[core.TokenValue]bool{}
 	for _, p := range plaintexts {
+		want[derivedKey(p)] = false
 		for _, entry := range s.persisted {
 			if strings.Contains(entry, p) {
-				t.Fatalf("明文 token %q 出现在落库内容中: %s", p, entry)
+				t.Fatal("credential in persisted value")
 			}
 		}
-		for _, k := range s.keys {
-			if k == p {
-				t.Fatalf("明文 token %q 被当作存储键使用", p)
-			}
+	}
+	for _, k := range s.keys {
+		if _, ok := want[k]; !ok {
+			t.Fatal("unexpected storage key or refresh reference")
+		}
+		want[k] = true
+	}
+	for _, seen := range want {
+		if !seen {
+			t.Fatal("missing derived key")
 		}
 	}
 }
@@ -89,14 +111,23 @@ func (s *recordingStore) assertNoPlaintext(t *testing.T, plaintexts ...string) {
 // TestNoPlaintextTokenAtRest 覆盖 access / refresh / nonce 全流程，断言：
 // 1) 明文 token 绝不落库（键与值皆无）；2) 公开 API 仍返回明文 token（往返正确）。
 func TestNoPlaintextTokenAtRest(t *testing.T) {
+	t.Run("atomic", func(t *testing.T) { checkCredentials(t, true) })
+	t.Run("legacy", func(t *testing.T) { checkCredentials(t, false) })
+}
+
+func checkCredentials(t *testing.T, atomic bool) {
 	const (
 		accessPlain   = "access-plaintext-SECRET"
 		refreshPlain  = "refresh-plaintext-SECRET"
 		access2Plain  = "access2-plaintext-SECRET"
 		refresh2Plain = "refresh2-plaintext-SECRET"
 	)
-	store := newRecordingStore()
-	m := core.NewManager(store, core.WithConfig(core.Config{
+	store := &recordingStore{Store: memory.NewStore()}
+	var backend core.Store = store
+	if !atomic {
+		backend = struct{ core.Store }{store}
+	}
+	m := core.NewManager(backend, core.WithConfig(core.Config{
 		TokenName:    "token",
 		Timeout:      time.Hour,
 		Concurrent:   true,
@@ -144,8 +175,16 @@ func TestNoPlaintextTokenAtRest(t *testing.T) {
 		t.Fatalf("refresh should return plaintext tokens, got %#v", rotated)
 	}
 
+	r := rotated.RefreshState.Refresh
+	if r == nil || r.AccessToken != derivedKey(access2Plain) || r.RotatedFrom != derivedKey(refreshPlain) {
+		t.Fatal("wrong refresh references")
+	}
+	store.fail = errors.New("write failed")
+	if _, err = core.NewManager(backend).Login(ctx, "1001", " rejected-SECRET "); !errors.Is(err, store.fail) {
+		t.Fatal(err)
+	}
 	// 关键断言：所有明文 token / nonce 均未落库
 	store.assertNoPlaintext(t,
-		accessPlain, refreshPlain, access2Plain, refresh2Plain, string(nonce),
+		accessPlain, refreshPlain, access2Plain, refresh2Plain, string(nonce), "rejected-SECRET",
 	)
 }

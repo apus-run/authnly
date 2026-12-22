@@ -3,6 +3,7 @@ package core_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -412,5 +413,53 @@ func TestAuthContextHelpers(t *testing.T) {
 	}
 	if token, ok := core.TokenFromContext(ctx); !ok || token != "token-1" {
 		t.Fatalf("TokenFromContext = %q, %v", token, ok)
+	}
+}
+
+type scriptedAuthorizer struct {
+	core.NoopAuthorizer
+	calls   []string
+	failure error
+}
+
+func (a *scriptedAuthorizer) HasAuthority(_ context.Context, id string, v core.Authority) (bool, error) {
+	a.calls = append(a.calls, id+"/"+v.Value)
+	if v.Value == "fail" {
+		return false, a.failure
+	}
+	return v.Value == "allow", nil
+}
+
+func TestAuthorityShortCircuit(t *testing.T) {
+	fail := errors.New("authorization unavailable")
+	for _, kind := range []string{"login", "staff"} {
+		ctx := core.WithAuth(t.Context(), &core.AuthContext{LoginID: "alice", LoginType: kind})
+		for _, tc := range []struct {
+			all   bool
+			input string
+			want  error
+			calls string
+		}{
+			{false, "", core.ErrAuthorityDenied, ""},
+			{true, "", nil, ""},
+			{false, "deny allow fail", nil, "alice/deny alice/allow"},
+			{false, "deny fail allow", fail, "alice/deny alice/fail"},
+			{false, "deny deny", core.ErrAuthorityDenied, "alice/deny alice/deny"},
+			{true, "allow deny fail", core.ErrAuthorityDenied, "alice/allow alice/deny"},
+		} {
+			a := &scriptedAuthorizer{failure: fail}
+			m := core.NewManager(memory.NewStore(), core.WithAuthorizer(a))
+			check := m.CheckAny
+			if tc.all {
+				check = m.CheckAll
+			}
+			var roles []core.Authority
+			for _, v := range strings.Fields(tc.input) {
+				roles = append(roles, core.Role(v))
+			}
+			if err := check(ctx, roles...); !errors.Is(err, tc.want) || strings.Join(a.calls, " ") != tc.calls {
+				t.Fatalf("%s %+v: %v calls=%v", kind, tc, err, a.calls)
+			}
+		}
 	}
 }
