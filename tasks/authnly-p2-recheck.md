@@ -79,7 +79,7 @@ Refresh 使用带 Metadata 的轮换对，每 256 次在计时外换新 Store，
 - `aa838e8` 导出树与隔离候选文件一致。两模块分别关闭 workspace，依赖校验、tidy 差异、gofmt、build、vet、乱序 race 和 lint 通过。覆盖率分别为 70.6%、71.2%。govulncheck 符号扫描均无报告。临时 workspace 联测 gRPC 通过，核心、Store、插件、审计另跑 5 次乱序 race。未运行远程 CI。
 - PostgreSQL 16.16 和 MariaDB 11.4.14 通过 [TestDialect](../storage/database/dialect_test.go)，MariaDB 默认 utf8mb4_uca1400_ai_ci，两表为 utf8mb4_bin。Redis 7.4.12 单机缩短 TTL 后拒绝旧快照。三主集群默认键 Get、Save 仍报 CROSSSLOT，同槽直连通过。**不支持默认跨槽**。未外推 MySQL 或任意迁移路径。
 - [后端探针](./testdata/p2)复现晚到关联、过期残留和非法 Metadata 差异。100 条到期后，memory 和 SQLite 仍有 100 条，miniredis 仍有 100 个索引成员，主体扫描后均清零。仅 memory 接受畸形 Metadata。
-- 解压证据到新目录后，从仓库根运行下列命令。每行汇总依次列出组别、版本、负载、中位数、最小值、最大值、B/op 和次数。提交全名和计数见 `loc.txt`。验收时工作区另有未提交的 core/nonce.go 改动，rand.RandomString 返回一个值，调用处接收两个值，工作区编译失败。该改动保留在工作区，未混入验收提交。
+- 解压证据到新目录后，从仓库根运行下列命令。每行汇总依次列出组别、版本、负载、中位数、最小值、最大值、B/op 和次数。提交全名和计数见 `loc.txt`。当时工作区的 `core/nonce.go` 改用单返回值生成器，导致编译失败，未混入上述样本。此问题已解除。后续 `d78b23e` 和 `2481de0` 的错误处理、编码及最新指标见[综合复验](./authnly-p0-p2-review.md)。
 
 ```sh
 d=$(mktemp -d)

@@ -1,0 +1,313 @@
+Authnly P0–P2 review | A=527d069 P0=7122edf P1=a84dcce B=361dfa6
+BenchmarkAuthenticateValidAccess | same benchmark and .github/scripts/bench-auth.sh from B in A and B
+GOWORK=off GOFLAGS=-race=false GOMAXPROCS=1 -benchmem -benchtime=1s -count=1
+go version go1.27.5 darwin/arm64
+round 1 A
+goos: darwin
+goarch: arm64
+pkg: github.com/apus-run/authnly/plugins
+cpu: Apple M4 Pro
+BenchmarkAuthenticateValidAccess 	 2625283	       457.6 ns/op	     896 B/op	       9 allocs/op
+PASS
+ok  	github.com/apus-run/authnly/plugins	2.168s
+round 1 B
+goos: darwin
+goarch: arm64
+pkg: github.com/apus-run/authnly/plugins
+cpu: Apple M4 Pro
+BenchmarkAuthenticateValidAccess 	 2956156	       403.9 ns/op	     664 B/op	       7 allocs/op
+PASS
+ok  	github.com/apus-run/authnly/plugins	1.605s
+round 2 B
+goos: darwin
+goarch: arm64
+pkg: github.com/apus-run/authnly/plugins
+cpu: Apple M4 Pro
+BenchmarkAuthenticateValidAccess 	 2957127	       404.8 ns/op	     664 B/op	       7 allocs/op
+PASS
+ok  	github.com/apus-run/authnly/plugins	1.547s
+round 2 A
+goos: darwin
+goarch: arm64
+pkg: github.com/apus-run/authnly/plugins
+cpu: Apple M4 Pro
+BenchmarkAuthenticateValidAccess 	 2594523	       459.1 ns/op	     896 B/op	       9 allocs/op
+PASS
+ok  	github.com/apus-run/authnly/plugins	1.485s
+round 3 A
+goos: darwin
+goarch: arm64
+pkg: github.com/apus-run/authnly/plugins
+cpu: Apple M4 Pro
+BenchmarkAuthenticateValidAccess 	 2608454	       459.0 ns/op	     896 B/op	       9 allocs/op
+PASS
+ok  	github.com/apus-run/authnly/plugins	1.492s
+round 3 B
+goos: darwin
+goarch: arm64
+pkg: github.com/apus-run/authnly/plugins
+cpu: Apple M4 Pro
+BenchmarkAuthenticateValidAccess 	 2922409	       409.4 ns/op	     664 B/op	       7 allocs/op
+PASS
+ok  	github.com/apus-run/authnly/plugins	1.556s
+round 4 B
+goos: darwin
+goarch: arm64
+pkg: github.com/apus-run/authnly/plugins
+cpu: Apple M4 Pro
+BenchmarkAuthenticateValidAccess 	 2961735	       404.7 ns/op	     664 B/op	       7 allocs/op
+PASS
+ok  	github.com/apus-run/authnly/plugins	1.563s
+round 4 A
+goos: darwin
+goarch: arm64
+pkg: github.com/apus-run/authnly/plugins
+cpu: Apple M4 Pro
+BenchmarkAuthenticateValidAccess 	 2607964	       460.2 ns/op	     896 B/op	       9 allocs/op
+PASS
+ok  	github.com/apus-run/authnly/plugins	1.493s
+round 5 A
+goos: darwin
+goarch: arm64
+pkg: github.com/apus-run/authnly/plugins
+cpu: Apple M4 Pro
+BenchmarkAuthenticateValidAccess 	 2614333	       458.1 ns/op	     896 B/op	       9 allocs/op
+PASS
+ok  	github.com/apus-run/authnly/plugins	1.491s
+round 5 B
+goos: darwin
+goarch: arm64
+pkg: github.com/apus-run/authnly/plugins
+cpu: Apple M4 Pro
+BenchmarkAuthenticateValidAccess 	 2957979	       403.9 ns/op	     664 B/op	       7 allocs/op
+PASS
+ok  	github.com/apus-run/authnly/plugins	1.558s
+round 6 B
+goos: darwin
+goarch: arm64
+pkg: github.com/apus-run/authnly/plugins
+cpu: Apple M4 Pro
+BenchmarkAuthenticateValidAccess 	 2922246	       414.2 ns/op	     664 B/op	       7 allocs/op
+PASS
+ok  	github.com/apus-run/authnly/plugins	1.569s
+round 6 A
+goos: darwin
+goarch: arm64
+pkg: github.com/apus-run/authnly/plugins
+cpu: Apple M4 Pro
+BenchmarkAuthenticateValidAccess 	 2630247	       458.0 ns/op	     896 B/op	       9 allocs/op
+PASS
+ok  	github.com/apus-run/authnly/plugins	1.501s
+round 7 A
+goos: darwin
+goarch: arm64
+pkg: github.com/apus-run/authnly/plugins
+cpu: Apple M4 Pro
+BenchmarkAuthenticateValidAccess 	 2633388	       458.9 ns/op	     896 B/op	       9 allocs/op
+PASS
+ok  	github.com/apus-run/authnly/plugins	1.505s
+round 7 B
+goos: darwin
+goarch: arm64
+pkg: github.com/apus-run/authnly/plugins
+cpu: Apple M4 Pro
+BenchmarkAuthenticateValidAccess 	 2955058	       406.2 ns/op	     664 B/op	       7 allocs/op
+PASS
+ok  	github.com/apus-run/authnly/plugins	1.568s
+round 8 B
+goos: darwin
+goarch: arm64
+pkg: github.com/apus-run/authnly/plugins
+cpu: Apple M4 Pro
+BenchmarkAuthenticateValidAccess 	 2967066	       403.9 ns/op	     664 B/op	       7 allocs/op
+PASS
+ok  	github.com/apus-run/authnly/plugins	1.555s
+round 8 A
+goos: darwin
+goarch: arm64
+pkg: github.com/apus-run/authnly/plugins
+cpu: Apple M4 Pro
+BenchmarkAuthenticateValidAccess 	 2625110	       457.7 ns/op	     896 B/op	       9 allocs/op
+PASS
+ok  	github.com/apus-run/authnly/plugins	1.503s
+round 9 A
+goos: darwin
+goarch: arm64
+pkg: github.com/apus-run/authnly/plugins
+cpu: Apple M4 Pro
+BenchmarkAuthenticateValidAccess 	 2613693	       460.0 ns/op	     896 B/op	       9 allocs/op
+PASS
+ok  	github.com/apus-run/authnly/plugins	1.489s
+round 9 B
+goos: darwin
+goarch: arm64
+pkg: github.com/apus-run/authnly/plugins
+cpu: Apple M4 Pro
+BenchmarkAuthenticateValidAccess 	 2975794	       403.8 ns/op	     664 B/op	       7 allocs/op
+PASS
+ok  	github.com/apus-run/authnly/plugins	1.558s
+round 10 B
+goos: darwin
+goarch: arm64
+pkg: github.com/apus-run/authnly/plugins
+cpu: Apple M4 Pro
+BenchmarkAuthenticateValidAccess 	 2970645	       405.3 ns/op	     664 B/op	       7 allocs/op
+PASS
+ok  	github.com/apus-run/authnly/plugins	1.561s
+round 10 A
+goos: darwin
+goarch: arm64
+pkg: github.com/apus-run/authnly/plugins
+cpu: Apple M4 Pro
+BenchmarkAuthenticateValidAccess 	 2622032	       459.4 ns/op	     896 B/op	       9 allocs/op
+PASS
+ok  	github.com/apus-run/authnly/plugins	1.496s
+
+Selected diagnostic output | schedules and assumptions in authnly-p0-p2-review.md
+
+A
+legacy prior auth/list true 0
+after replace old/new true true
+after logout old true
+precision atomic/rotateErr/newAccessOK false <nil> true
+precision atomic/loginErr/accessOK false refresh write failed false
+precision atomic/rotateErr/newAccessOK true <nil> true
+precision atomic/loginErr/accessOK true refresh write failed false
+single access A/B refresh R/S false true true true
+previous refresh error/B/C <nil> false true
+failed replacement err/A/R/events write failed false false 1
+memory rotate=true update=false hook=false refreshErr=false accessOK=true refreshOK=true list=1
+memory rotate=true update=true hook=false refreshErr=false accessOK=true refreshOK=true list=1
+memory rotate=false update=false hook=false refreshErr=true accessOK=false refreshOK=false list=0
+memory rotate=false update=true hook=false refreshErr=true accessOK=false refreshOK=false list=0
+sqlite rotate=true update=false hook=false refreshErr=false accessOK=true refreshOK=true list=1
+sqlite rotate=true update=true hook=false refreshErr=false accessOK=true refreshOK=true list=1
+sqlite rotate=false update=false hook=false refreshErr=true accessOK=false refreshOK=false list=0
+sqlite rotate=false update=true hook=false refreshErr=true accessOK=false refreshOK=false list=0
+miniredis rotate=true update=false hook=false refreshErr=false accessOK=true refreshOK=true list=1
+miniredis rotate=true update=true hook=false refreshErr=false accessOK=true refreshOK=true list=1
+miniredis rotate=false update=false hook=false refreshErr=true accessOK=false refreshOK=false list=0
+miniredis rotate=false update=true hook=false refreshErr=true accessOK=false refreshOK=false list=0
+missing defaults loginErr, accessOK refresh failure false
+*memory.Store TTLonly shortened=true subsequentCAS=true foundAfter2min=true
+*database.Store TTLonly shortened=true subsequentCAS=true foundAfter2min=true
+*redis.Store TTLonly shortened=true subsequentCAS=true foundAfter2min=true
+borrow rejectedRenewErr,accessAfterOriginalDeadline rejected true
+
+P0
+precision atomic/rotateErr/newAccessOK false token invalid true
+precision atomic/rotateErr/newAccessOK true token invalid true
+failed replacement err/A/R/events write failed true false 0
+memory rotate=true update=true hook=true refreshErr=true accessOK=true refreshOK=false list=1
+missing defaults loginErr, accessOK refresh failure true
+
+P1
+precision atomic/rotateErr/newAccessOK false token invalid true
+precision atomic/rotateErr/newAccessOK true token invalid true
+failed replacement err/A/R/events write failed true false 0
+memory rotate=true update=true hook=true refreshErr=true accessOK=true refreshOK=false list=1
+missing defaults loginErr, accessOK refresh failure true
+
+B
+legacy prior auth/list true 0
+after replace old/new true true
+after logout old true
+precision atomic/rotateErr/newAccessOK false token invalid true
+precision atomic/loginErr/accessOK false refresh write failed true
+precision atomic/rotateErr/newAccessOK true token invalid true
+precision atomic/loginErr/accessOK true refresh write failed true
+single access A/B refresh R/S false true true true
+previous refresh error/B/C <nil> false true
+failed replacement err/A/R/events write failed true false 0
+memory rotate=true update=false hook=false refreshErr=true accessOK=false refreshOK=false list=1
+memory rotate=true update=true hook=true refreshErr=true accessOK=true refreshOK=false list=1
+memory rotate=false update=false hook=false refreshErr=true accessOK=false refreshOK=false list=1
+memory rotate=false update=true hook=true refreshErr=true accessOK=true refreshOK=false list=1
+sqlite rotate=true update=false hook=false refreshErr=true accessOK=false refreshOK=false list=1
+sqlite rotate=true update=true hook=true refreshErr=true accessOK=true refreshOK=false list=1
+sqlite rotate=false update=false hook=false refreshErr=true accessOK=false refreshOK=false list=1
+sqlite rotate=false update=true hook=true refreshErr=true accessOK=true refreshOK=false list=1
+miniredis rotate=true update=false hook=false refreshErr=true accessOK=false refreshOK=false list=1
+miniredis rotate=true update=true hook=true refreshErr=true accessOK=true refreshOK=false list=1
+miniredis rotate=false update=false hook=false refreshErr=true accessOK=false refreshOK=false list=1
+miniredis rotate=false update=true hook=true refreshErr=true accessOK=true refreshOK=false list=1
+missing defaults loginErr, accessOK refresh failure true
+*memory.Store TTLonly shortened=true subsequentCAS=true foundAfter2min=true
+*database.Store TTLonly shortened=true subsequentCAS=true foundAfter2min=true
+*redis.Store TTLonly shortened=true subsequentCAS=true foundAfter2min=true
+borrow rejectedRenewErr,accessAfterOriginalDeadline rejected true
+
+AsyncEventBus | GOWORK=off GORACE=halt_on_error=1 go run -race flush.go
+package main
+
+import (
+	"context"
+	"github.com/apus-run/authnly/core"
+	"sync"
+)
+
+func main() {
+	ctx := context.Background()
+	bus := core.NewAsyncEventBus()
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		for range 10000 {
+			bus.Publish(ctx, core.Event{})
+		}
+	})
+	for range 10000 {
+		_ = bus.Flush(ctx)
+	}
+	wg.Wait()
+	_ = bus.Close(ctx)
+}
+
+A
+==================
+WARNING: DATA RACE
+Write at 0x00c0000e40c0 by goroutine 12:
+  runtime.racewrite()
+      <autogenerated>:1 +0x10
+
+Previous read at 0x00c0000e40c0 by goroutine 8:
+  runtime.raceread()
+      <autogenerated>:1 +0x10
+  main.main.func1()
+      ./flush.go:15 +0x9c
+
+Goroutine 12 (running) created at:
+  github.com/apus-run/authnly/core.(*AsyncEventBus).Flush()
+      ./A/core/async_event.go:122 +0x100
+  main.main()
+      ./flush.go:19 +0x11c
+
+Goroutine 8 (running) created at:
+  sync.(*WaitGroup).Go()
+      ./golang.org/toolchain@v0.0.1-go1.27.5.darwin-arm64/src/sync/waitgroup.go:238 +0x6c
+==================
+exit status 66
+
+B
+==================
+WARNING: DATA RACE
+Write at 0x00c0001dc0c0 by goroutine 10:
+  runtime.racewrite()
+      <autogenerated>:1 +0x10
+
+Previous read at 0x00c0001dc0c0 by goroutine 8:
+  runtime.raceread()
+      <autogenerated>:1 +0x10
+  main.main.func1()
+      ./flush.go:15 +0x9c
+
+Goroutine 10 (running) created at:
+  github.com/apus-run/authnly/core.(*AsyncEventBus).Flush()
+      ./B/core/async_event.go:123 +0x100
+  main.main()
+      ./flush.go:19 +0x11c
+
+Goroutine 8 (running) created at:
+  sync.(*WaitGroup).Go()
+      ./golang.org/toolchain@v0.0.1-go1.27.5.darwin-arm64/src/sync/waitgroup.go:238 +0x6c
+==================
+exit status 66

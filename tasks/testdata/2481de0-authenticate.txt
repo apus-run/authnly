@@ -1,0 +1,281 @@
+BenchmarkAuthenticateValidAccess | 2026-12-22 | go1.27.5 darwin/arm64 | Apple M4 Pro
+GOWORK=off GOFLAGS=-race=false GOMAXPROCS=1 -benchmem -benchtime=1s -count=1
+Using plugins/authenticate_bench_test.go and .github/scripts/bench-auth.sh from 2481de0 in all trees.
+orig 527d0694491eca84d63bd59e3c68cd41b4ef971a
+base 22ee0260fb34bc6531e96399f3b352f457636157
+fixed 2481de007091c73c446f4a5f155e79485d2597a7
+round 1 orig
+goos: darwin
+goarch: arm64
+pkg: github.com/apus-run/authnly/plugins
+cpu: Apple M4 Pro
+BenchmarkAuthenticateValidAccess 	 2552172	       471.1 ns/op	     896 B/op	       9 allocs/op
+PASS
+ok  	github.com/apus-run/authnly/plugins	2.058s
+round 1 base
+goos: darwin
+goarch: arm64
+pkg: github.com/apus-run/authnly/plugins
+cpu: Apple M4 Pro
+BenchmarkAuthenticateValidAccess 	 3406298	       357.3 ns/op	     432 B/op	       5 allocs/op
+PASS
+ok  	github.com/apus-run/authnly/plugins	1.656s
+round 1 fixed
+goos: darwin
+goarch: arm64
+pkg: github.com/apus-run/authnly/plugins
+cpu: Apple M4 Pro
+BenchmarkAuthenticateValidAccess 	 3520714	       333.8 ns/op	     432 B/op	       5 allocs/op
+PASS
+ok  	github.com/apus-run/authnly/plugins	1.603s
+round 2 fixed
+goos: darwin
+goarch: arm64
+pkg: github.com/apus-run/authnly/plugins
+cpu: Apple M4 Pro
+BenchmarkAuthenticateValidAccess 	 3475674	       340.4 ns/op	     432 B/op	       5 allocs/op
+PASS
+ok  	github.com/apus-run/authnly/plugins	1.553s
+round 2 base
+goos: darwin
+goarch: arm64
+pkg: github.com/apus-run/authnly/plugins
+cpu: Apple M4 Pro
+BenchmarkAuthenticateValidAccess 	 3403335	       340.6 ns/op	     432 B/op	       5 allocs/op
+PASS
+ok  	github.com/apus-run/authnly/plugins	1.528s
+round 2 orig
+goos: darwin
+goarch: arm64
+pkg: github.com/apus-run/authnly/plugins
+cpu: Apple M4 Pro
+BenchmarkAuthenticateValidAccess 	 2629509	       451.6 ns/op	     896 B/op	       9 allocs/op
+PASS
+ok  	github.com/apus-run/authnly/plugins	1.488s
+round 3 orig
+goos: darwin
+goarch: arm64
+pkg: github.com/apus-run/authnly/plugins
+cpu: Apple M4 Pro
+BenchmarkAuthenticateValidAccess 	 2217133	       544.6 ns/op	     896 B/op	       9 allocs/op
+PASS
+ok  	github.com/apus-run/authnly/plugins	1.527s
+round 3 base
+goos: darwin
+goarch: arm64
+pkg: github.com/apus-run/authnly/plugins
+cpu: Apple M4 Pro
+BenchmarkAuthenticateValidAccess 	 2901762	       536.8 ns/op	     432 B/op	       5 allocs/op
+PASS
+ok  	github.com/apus-run/authnly/plugins	1.953s
+round 3 fixed
+goos: darwin
+goarch: arm64
+pkg: github.com/apus-run/authnly/plugins
+cpu: Apple M4 Pro
+BenchmarkAuthenticateValidAccess 	 1330387	      1069 ns/op	     432 B/op	       5 allocs/op
+PASS
+ok  	github.com/apus-run/authnly/plugins	1.833s
+round 4 fixed
+goos: darwin
+goarch: arm64
+pkg: github.com/apus-run/authnly/plugins
+cpu: Apple M4 Pro
+BenchmarkAuthenticateValidAccess 	 1309945	       861.1 ns/op	     432 B/op	       5 allocs/op
+PASS
+ok  	github.com/apus-run/authnly/plugins	1.523s
+round 4 base
+goos: darwin
+goarch: arm64
+pkg: github.com/apus-run/authnly/plugins
+cpu: Apple M4 Pro
+BenchmarkAuthenticateValidAccess 	 1000000	      1092 ns/op	     432 B/op	       5 allocs/op
+PASS
+ok  	github.com/apus-run/authnly/plugins	1.569s
+round 4 orig
+goos: darwin
+goarch: arm64
+pkg: github.com/apus-run/authnly/plugins
+cpu: Apple M4 Pro
+BenchmarkAuthenticateValidAccess 	 1000000	      3391 ns/op	     896 B/op	       9 allocs/op
+PASS
+ok  	github.com/apus-run/authnly/plugins	3.724s
+round 5 orig
+goos: darwin
+goarch: arm64
+pkg: github.com/apus-run/authnly/plugins
+cpu: Apple M4 Pro
+BenchmarkAuthenticateValidAccess 	 1000000	      2679 ns/op	     896 B/op	       9 allocs/op
+PASS
+ok  	github.com/apus-run/authnly/plugins	3.011s
+round 5 base
+goos: darwin
+goarch: arm64
+pkg: github.com/apus-run/authnly/plugins
+cpu: Apple M4 Pro
+BenchmarkAuthenticateValidAccess 	 1000000	      1557 ns/op	     432 B/op	       5 allocs/op
+PASS
+ok  	github.com/apus-run/authnly/plugins	2.115s
+round 5 fixed
+goos: darwin
+goarch: arm64
+pkg: github.com/apus-run/authnly/plugins
+cpu: Apple M4 Pro
+BenchmarkAuthenticateValidAccess 	 1000000	      2000 ns/op	     432 B/op	       5 allocs/op
+PASS
+ok  	github.com/apus-run/authnly/plugins	2.569s
+round 6 fixed
+goos: darwin
+goarch: arm64
+pkg: github.com/apus-run/authnly/plugins
+cpu: Apple M4 Pro
+BenchmarkAuthenticateValidAccess 	 1935763	       611.7 ns/op	     432 B/op	       5 allocs/op
+PASS
+ok  	github.com/apus-run/authnly/plugins	1.765s
+round 6 base
+goos: darwin
+goarch: arm64
+pkg: github.com/apus-run/authnly/plugins
+cpu: Apple M4 Pro
+BenchmarkAuthenticateValidAccess 	 2136651	       550.1 ns/op	     432 B/op	       5 allocs/op
+PASS
+ok  	github.com/apus-run/authnly/plugins	1.708s
+round 6 orig
+goos: darwin
+goarch: arm64
+pkg: github.com/apus-run/authnly/plugins
+cpu: Apple M4 Pro
+BenchmarkAuthenticateValidAccess 	 1571866	       774.1 ns/op	     896 B/op	       9 allocs/op
+PASS
+ok  	github.com/apus-run/authnly/plugins	1.673s
+round 7 orig
+goos: darwin
+goarch: arm64
+pkg: github.com/apus-run/authnly/plugins
+cpu: Apple M4 Pro
+BenchmarkAuthenticateValidAccess 	 1429934	       908.1 ns/op	     896 B/op	       9 allocs/op
+PASS
+ok  	github.com/apus-run/authnly/plugins	1.781s
+round 7 base
+goos: darwin
+goarch: arm64
+pkg: github.com/apus-run/authnly/plugins
+cpu: Apple M4 Pro
+BenchmarkAuthenticateValidAccess 	 2402020	       560.7 ns/op	     432 B/op	       5 allocs/op
+PASS
+ok  	github.com/apus-run/authnly/plugins	1.884s
+round 7 fixed
+goos: darwin
+goarch: arm64
+pkg: github.com/apus-run/authnly/plugins
+cpu: Apple M4 Pro
+BenchmarkAuthenticateValidAccess 	 2394351	       571.4 ns/op	     432 B/op	       5 allocs/op
+PASS
+ok  	github.com/apus-run/authnly/plugins	1.901s
+round 8 fixed
+goos: darwin
+goarch: arm64
+pkg: github.com/apus-run/authnly/plugins
+cpu: Apple M4 Pro
+BenchmarkAuthenticateValidAccess 	 2961858	       409.1 ns/op	     432 B/op	       5 allocs/op
+PASS
+ok  	github.com/apus-run/authnly/plugins	1.642s
+round 8 base
+goos: darwin
+goarch: arm64
+pkg: github.com/apus-run/authnly/plugins
+cpu: Apple M4 Pro
+BenchmarkAuthenticateValidAccess 	 1678808	       660.3 ns/op	     432 B/op	       5 allocs/op
+PASS
+ok  	github.com/apus-run/authnly/plugins	1.676s
+round 8 orig
+goos: darwin
+goarch: arm64
+pkg: github.com/apus-run/authnly/plugins
+cpu: Apple M4 Pro
+BenchmarkAuthenticateValidAccess 	 2247180	       570.3 ns/op	     896 B/op	       9 allocs/op
+PASS
+ok  	github.com/apus-run/authnly/plugins	1.615s
+round 9 orig
+goos: darwin
+goarch: arm64
+pkg: github.com/apus-run/authnly/plugins
+cpu: Apple M4 Pro
+BenchmarkAuthenticateValidAccess 	 1710805	       728.4 ns/op	     896 B/op	       9 allocs/op
+PASS
+ok  	github.com/apus-run/authnly/plugins	1.623s
+round 9 base
+goos: darwin
+goarch: arm64
+pkg: github.com/apus-run/authnly/plugins
+cpu: Apple M4 Pro
+BenchmarkAuthenticateValidAccess 	 2132830	       538.0 ns/op	     432 B/op	       5 allocs/op
+PASS
+ok  	github.com/apus-run/authnly/plugins	1.563s
+round 9 fixed
+goos: darwin
+goarch: arm64
+pkg: github.com/apus-run/authnly/plugins
+cpu: Apple M4 Pro
+BenchmarkAuthenticateValidAccess 	 2244082	       537.1 ns/op	     432 B/op	       5 allocs/op
+PASS
+ok  	github.com/apus-run/authnly/plugins	1.754s
+round 10 fixed
+goos: darwin
+goarch: arm64
+pkg: github.com/apus-run/authnly/plugins
+cpu: Apple M4 Pro
+BenchmarkAuthenticateValidAccess 	 2107638	       590.2 ns/op	     432 B/op	       5 allocs/op
+PASS
+ok  	github.com/apus-run/authnly/plugins	1.727s
+round 10 base
+goos: darwin
+goarch: arm64
+pkg: github.com/apus-run/authnly/plugins
+cpu: Apple M4 Pro
+BenchmarkAuthenticateValidAccess 	 1682832	       650.3 ns/op	     432 B/op	       5 allocs/op
+PASS
+ok  	github.com/apus-run/authnly/plugins	1.661s
+round 10 orig
+goos: darwin
+goarch: arm64
+pkg: github.com/apus-run/authnly/plugins
+cpu: Apple M4 Pro
+BenchmarkAuthenticateValidAccess 	 1265460	       918.5 ns/op	     896 B/op	       9 allocs/op
+PASS
+ok  	github.com/apus-run/authnly/plugins	1.647s
+
+benchstat golang.org/x/perf v0.0.0-20261209194708-331cfee220ce
+goos: darwin
+goarch: arm64
+pkg: github.com/apus-run/authnly/plugins
+cpu: Apple M4 Pro
+                        │ final-orig.txt │        final-fixed.txt         │
+                        │     sec/op     │    sec/op     vs base          │
+AuthenticateValidAccess    751.2n ± 257%   580.8n ± 84%  ~ (p=0.315 n=10)
+
+                        │ final-orig.txt │          final-fixed.txt           │
+                        │      B/op      │    B/op     vs base                │
+AuthenticateValidAccess       896.0 ± 0%   432.0 ± 0%  -51.79% (p=0.000 n=10)
+
+                        │ final-orig.txt │          final-fixed.txt           │
+                        │   allocs/op    │ allocs/op   vs base                │
+AuthenticateValidAccess       9.000 ± 0%   5.000 ± 0%  -44.44% (p=0.000 n=10)
+
+goos: darwin
+goarch: arm64
+pkg: github.com/apus-run/authnly/plugins
+cpu: Apple M4 Pro
+                        │ final-base.txt │        final-fixed.txt         │
+                        │     sec/op     │    sec/op     vs base          │
+AuthenticateValidAccess     555.4n ± 97%   580.8n ± 84%  ~ (p=0.971 n=10)
+
+                        │ final-base.txt │        final-fixed.txt         │
+                        │      B/op      │    B/op     vs base            │
+AuthenticateValidAccess       432.0 ± 0%   432.0 ± 0%  ~ (p=1.000 n=10) ¹
+¹ all samples are equal
+
+                        │ final-base.txt │        final-fixed.txt         │
+                        │   allocs/op    │ allocs/op   vs base            │
+AuthenticateValidAccess       5.000 ± 0%   5.000 ± 0%  ~ (p=1.000 n=10) ¹
+¹ all samples are equal
