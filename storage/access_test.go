@@ -71,9 +71,9 @@ func TestExpiryAndSnapshotBoundaries(t *testing.T) {
 }
 
 func TestConcurrentAutoRenewReadsCurrentAccess(t *testing.T) {
-	stores(t, func(t *testing.T, s core.Store) {
-		clock := time.Now().UTC()
-		runtime := core.Runtime{Now: func() time.Time { return clock }}
+	clock := time.Now().UTC()
+	runtime := core.Runtime{Now: func() time.Time { return clock }}
+	storesWithClock(t, runtime, func(t *testing.T, s core.Store, advance func(time.Duration)) {
 		cfg := core.DefaultConfig()
 		cfg.AutoRenew = true
 		cfg.ActiveTimeout = time.Hour
@@ -82,6 +82,7 @@ func TestConcurrentAutoRenewReadsCurrentAccess(t *testing.T) {
 		must(t, err)
 		wrapped := &updateHook{Store: s, AtomicStore: s.(core.AtomicStore), beforeUpdate: func() {
 			clock = clock.Add(time.Minute)
+			advance(time.Minute)
 			_, err := plugins.Authenticate(ctx, other, "access")
 			must(t, err)
 		}}
@@ -203,4 +204,20 @@ func TestFailedRenewDoesNotMutateBorrowedState(t *testing.T) {
 	if _, err := plugins.Authenticate(ctx, core.NewManager(s, clock), "a"); !errors.Is(err, core.ErrTokenNotFound) {
 		t.Fatalf("auth after initial expiry: %v", err)
 	}
+}
+
+func TestStoreDeadlineCapsManagerClock(t *testing.T) {
+	now := time.Now().UTC()
+	storesWithClock(t, core.Runtime{Now: func() time.Time { return now }}, func(t *testing.T, s core.Store, _ func(time.Duration)) {
+		cfg := core.DefaultConfig()
+		cfg.Timeout = time.Hour
+		m := core.NewManager(s, core.WithConfig(cfg), core.WithRuntime(core.Runtime{Now: func() time.Time { return now.Add(time.Minute) }}))
+		_, err := m.Login(ctx, "alice", "access")
+		must(t, err)
+		auth, err := plugins.Authenticate(ctx, m, "access")
+		must(t, err)
+		if auth.ExpiresAt == nil || !auth.ExpiresAt.Equal(now.Add(time.Hour)) {
+			t.Fatal("later manager clock hid the store deadline")
+		}
+	})
 }

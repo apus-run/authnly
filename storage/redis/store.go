@@ -107,6 +107,7 @@ func (s *Store) saveTokenState(ctx context.Context, expected, state *core.TokenS
 	if clone.LoginID == "" && clone.Kind != core.TokenKindNonce {
 		return core.ErrEmptyLoginID
 	}
+	clone.ExpiresAt = clone.EffectiveExpiresAt(s.now(), ttl)
 	data, err := json.Marshal(clone)
 	if err != nil {
 		return err
@@ -126,7 +127,7 @@ func (s *Store) saveTokenState(ctx context.Context, expected, state *core.TokenS
 		oldSubject = old.Subject()
 		oldIndex = s.indexKey(oldSubject)
 	}
-	expiration := redisTTL(s.now(), clone, ttl)
+	expiration := redisExpiresTTL(s.now(), clone.ExpiresAt)
 	millis := expiration.Milliseconds()
 	if expiration > 0 && millis < 1 {
 		millis = 1
@@ -388,12 +389,6 @@ func (s *Store) indexKey(subject core.LoginSubject) string {
 func (s *Store) sessionKey(subject core.LoginSubject) string {
 	n := subject.Normalize()
 	return s.prefix + ":v2:session:" + encodeSubjectPart(n.LoginType) + ":" + encodeSubjectPart(n.LoginID)
-}
-
-// redisTTL 计算 token key 的物理过期时长，语义对齐 memory.Store：
-// 取 ttl 派生过期时刻与 state.ExpiresAt 中较早者；二者皆无则返回 0（永不过期）。
-func redisTTL(now time.Time, state *core.TokenState, ttl time.Duration) time.Duration {
-	return redisExpiresTTL(now, state.EffectiveExpiresAt(now, ttl))
 }
 
 func redisExpiresTTL(now time.Time, expiresAt *time.Time) time.Duration {

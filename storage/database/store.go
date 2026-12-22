@@ -174,6 +174,7 @@ func (s *Store) saveTokenState(ctx context.Context, expected, state *core.TokenS
 		return core.ErrEmptyLoginID
 	}
 
+	clone.ExpiresAt = clone.EffectiveExpiresAt(s.now(), ttl)
 	data, err := json.Marshal(clone)
 	if err != nil {
 		return err
@@ -186,7 +187,7 @@ func (s *Store) saveTokenState(ctx context.Context, expected, state *core.TokenS
 		Status:       string(clone.Status),
 		Device:       clone.Device,
 		StateJSON:    data,
-		ExpiresAt:    clone.EffectiveExpiresAt(s.now(), ttl),
+		ExpiresAt:    clone.ExpiresAt,
 		LastActiveAt: clone.LastActiveAt,
 		CreatedAt:    clone.CreatedAt,
 	}

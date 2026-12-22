@@ -17,15 +17,10 @@ var (
 
 type Store struct {
 	mu       sync.RWMutex
-	tokens   map[core.TokenValue]*tokenItem
+	tokens   map[core.TokenValue]*core.TokenState
 	indexes  map[core.LoginSubject]map[core.TokenValue]struct{}
 	sessions map[core.LoginSubject]*sessionItem
 	now      core.NowFunc
-}
-
-type tokenItem struct {
-	state     *core.TokenState
-	expiresAt *time.Time
 }
 
 type sessionItem struct {
@@ -48,7 +43,7 @@ func WithRuntime(runtime core.Runtime) Option {
 
 func NewStore(opts ...Option) *Store {
 	s := &Store{
-		tokens:   make(map[core.TokenValue]*tokenItem),
+		tokens:   make(map[core.TokenValue]*core.TokenState),
 		indexes:  make(map[core.LoginSubject]map[core.TokenValue]struct{}),
 		sessions: make(map[core.LoginSubject]*sessionItem),
 		now:      core.DefaultRuntime().Now,
@@ -89,25 +84,22 @@ func (s *Store) saveTokenState(ctx context.Context, expected, state *core.TokenS
 	}
 
 	// The earlier of the store TTL and the token deadline is authoritative.
-	expiresAt := clone.EffectiveExpiresAt(s.now(), ttl)
+	clone.ExpiresAt = clone.EffectiveExpiresAt(s.now(), ttl)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	if expected != nil {
 		old, ok := s.tokens[clone.Token]
-		if !ok || old.isExpired(s.now()) || !reflect.DeepEqual(old.state, expected) {
+		if !ok || old.IsExpired(s.now()) || !reflect.DeepEqual(old, expected) {
 			return core.ErrTokenInvalid
 		}
 	}
-	if old, ok := s.tokens[clone.Token]; ok && old.state != nil {
-		s.removeIndexLocked(old.state.Subject(), clone.Token)
+	if old, ok := s.tokens[clone.Token]; ok {
+		s.removeIndexLocked(old.Subject(), clone.Token)
 	}
 
-	s.tokens[clone.Token] = &tokenItem{
-		state:     clone,
-		expiresAt: expiresAt,
-	}
+	s.tokens[clone.Token] = clone
 	s.addIndexLocked(clone.Subject(), clone.Token)
 	return nil
 }
@@ -124,8 +116,8 @@ func (s *Store) GetTokenState(ctx context.Context, token core.TokenValue) (*core
 		s.mu.RUnlock()
 		return nil, false, nil
 	}
-	if !item.isExpired(now) {
-		state := item.state.Clone()
+	if !item.IsExpired(now) {
+		state := item.Clone()
 		s.mu.RUnlock()
 		return state, true, nil
 	}
@@ -137,11 +129,11 @@ func (s *Store) GetTokenState(ctx context.Context, token core.TokenValue) (*core
 	if !ok {
 		return nil, false, nil
 	}
-	if item.isExpired(now) {
+	if item.IsExpired(now) {
 		s.deleteTokenLocked(token)
 		return nil, false, nil
 	}
-	return item.state.Clone(), true, nil
+	return item.Clone(), true, nil
 }
 
 func (s *Store) ConsumeTokenState(ctx context.Context, token core.TokenValue) (*core.TokenState, bool, error) {
@@ -165,17 +157,17 @@ func (s *Store) consumeTokenState(ctx context.Context, token core.TokenValue, ki
 	defer s.mu.Unlock()
 
 	item, ok := s.tokens[token]
-	if !ok || item.state == nil {
+	if !ok {
 		return nil, false, nil
 	}
-	if item.isExpired(now) {
+	if item.IsExpired(now) {
 		s.deleteTokenLocked(token)
 		return nil, false, nil
 	}
 	// 返回消费前快照。
-	snapshot := item.state.Clone()
-	if item.state.IsActive(now) && (kind == "" || item.state.Kind == kind) {
-		item.state.MarkConsumed(now)
+	snapshot := item.Clone()
+	if item.IsActive(now) && (kind == "" || item.Kind == kind) {
+		item.MarkConsumed(now)
 	}
 	return snapshot, true, nil
 }
@@ -209,14 +201,14 @@ func (s *Store) FindTokenStates(ctx context.Context, subject core.LoginSubject, 
 			delete(tokens, token)
 			continue
 		}
-		if item.isExpired(now) {
+		if item.IsExpired(now) {
 			s.deleteTokenLocked(token)
 			continue
 		}
-		if !core.MatchKind(item.state.Kind, kinds...) {
+		if !core.MatchKind(item.Kind, kinds...) {
 			continue
 		}
-		result = append(result, item.state.Clone())
+		result = append(result, item.Clone())
 	}
 	if len(s.indexes[key]) == 0 {
 		delete(s.indexes, key)
@@ -238,7 +230,7 @@ func (s *Store) DeleteTokenStates(ctx context.Context, subject core.LoginSubject
 		if !ok {
 			continue
 		}
-		if item.state != nil && !core.MatchKind(item.state.Kind, kinds...) {
+		if !core.MatchKind(item.Kind, kinds...) {
 			continue
 		}
 		s.deleteTokenLocked(token)
@@ -367,14 +359,8 @@ func (s *Store) deleteTokenLocked(token core.TokenValue) {
 	if !ok {
 		return
 	}
-	if item.state != nil {
-		s.removeIndexLocked(item.state.Subject(), token)
-	}
+	s.removeIndexLocked(item.Subject(), token)
 	delete(s.tokens, token)
-}
-
-func (i *tokenItem) isExpired(now time.Time) bool {
-	return i == nil || (i.expiresAt != nil && !now.Before(*i.expiresAt))
 }
 
 func (i *sessionItem) isExpired(now time.Time) bool {

@@ -651,3 +651,47 @@ func TestNonRotatingRefreshReleasesFailedClaim(t *testing.T) {
 		})
 	}
 }
+
+func TestCASRejectsTTLOnlyChange(t *testing.T) {
+	for _, initial := range []time.Duration{0, time.Hour} {
+		t.Run(initial.String(), func(t *testing.T) {
+			now := time.Now().UTC()
+			storesWithClock(t, core.Runtime{Now: func() time.Time { return now }}, func(t *testing.T, s core.Store, advance func(time.Duration)) {
+				original := state()
+				must(t, s.SaveTokenState(ctx, original, initial))
+				if original.ExpiresAt != nil {
+					t.Fatal("save mutated caller")
+				}
+				old, _, err := s.GetTokenState(ctx, original.Token)
+				must(t, err)
+				current, _, err := s.GetTokenState(ctx, original.Token)
+				must(t, err)
+				cas := s.(core.AtomicStore).CompareAndSwapTokenState
+				ok, err := cas(ctx, current, current, time.Minute)
+				must(t, err)
+				if !ok {
+					t.Fatal("fresh TTL update rejected")
+				}
+				stale := old.Clone()
+				stale.Device = "stale"
+				ok, err = cas(ctx, old, stale, time.Hour)
+				must(t, err)
+				if ok {
+					t.Error("old snapshot extended a shorter TTL")
+				}
+				got, found, err := s.GetTokenState(ctx, original.Token)
+				must(t, err)
+				if !found || got.Device != "" || got.ExpiresAt == nil || !got.ExpiresAt.Equal(now.Add(time.Minute)) {
+					t.Error("effective deadline not preserved")
+				}
+				now = now.Add(2 * time.Minute)
+				advance(2 * time.Minute)
+				_, found, err = s.GetTokenState(ctx, original.Token)
+				must(t, err)
+				if found {
+					t.Error("token still valid after shortened TTL")
+				}
+			})
+		})
+	}
+}

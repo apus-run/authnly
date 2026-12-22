@@ -50,6 +50,22 @@ func TestDialect(t *testing.T) {
 			lower, upper := "alice"+suffix, "Alice"+suffix
 			kept, removed := core.TokenValue("second"+suffix), core.TokenValue("third"+suffix)
 			subject := core.LoginSubject{LoginID: lower, LoginType: "login"}
+			token := core.TokenValue("ttl" + suffix)
+			must(s.SaveTokenState(ctx, &core.TokenState{Token: token, LoginID: upper}, time.Hour))
+			before, _, err := s.GetTokenState(ctx, token)
+			must(err)
+			ok, err := s.CompareAndSwapTokenState(ctx, before, before, time.Minute)
+			must(err)
+			if !ok {
+				t.Fatal("fresh TTL update failed")
+			}
+			stale := before.Clone()
+			stale.Device = "stale"
+			ok, err = s.CompareAndSwapTokenState(ctx, before, stale, time.Hour)
+			must(err)
+			if ok {
+				t.Fatal("stale update changed the shortened TTL")
+			}
 			_, err = m.Login(ctx, lower, core.TokenValue("first"+suffix))
 			must(err)
 			se, err := m.GetSession(ctx, lower)

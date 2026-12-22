@@ -9,6 +9,8 @@ import (
 // 表达存取，索引维护交由各实现负责。access / refresh / nonce 均以统一 TokenState
 // 表达，通过 TokenKind 区分；refresh / nonce 不再有独立的存储端口。
 type Store interface {
+	// 持久化副本的 ExpiresAt 取显式期限与正 ttl 推导期限的较早者。
+	// 两者均无时为 nil。缩短 ttl 使实际期限提前后，原快照不得再用于条件更新。
 	SaveTokenState(ctx context.Context, state *TokenState, ttl time.Duration) error
 	GetTokenState(ctx context.Context, token TokenValue) (*TokenState, bool, error)
 	// ConsumeTokenState 原子地将 active 状态置为 consumed 并返回消费前快照；
@@ -32,7 +34,8 @@ type Store interface {
 type AtomicStore interface {
 	// CompareAndSwapTokenState updates only an unexpired state that still matches
 	// the snapshot returned by GetTokenState. Both snapshots identify the same
-	// token. Missing, expired or changed state returns false,nil; it never inserts.
+	// token. The effective deadline is part of that snapshot.
+	// Missing, expired or changed states return false, nil. CAS never inserts.
 	CompareAndSwapTokenState(ctx context.Context, expected, next *TokenState, ttl time.Duration) (bool, error)
 
 	// ConsumeTokenStateOfKind checks the kind atomically with consumption. A
