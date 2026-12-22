@@ -226,31 +226,57 @@ func (m *Manager) GetTokenState(ctx context.Context, token TokenValue) (*TokenSt
 }
 
 func (m *Manager) getTokenState(ctx context.Context, token TokenValue, allowAutoRenew bool) (*TokenState, error) {
+	state, err := m.readTokenState(ctx, token, allowAutoRenew)
+	if err != nil {
+		return nil, err
+	}
+	return state.Clone(), nil
+}
+
+// Authenticate checks an access credential and detaches only the fields
+// exposed to the caller. The Store never receives a plaintext token.
+func Authenticate(ctx context.Context, m *Manager, token TokenValue) (*AuthContext, error) {
+	if m == nil {
+		return nil, ErrNotLogin
+	}
+	state, err := m.readTokenState(ctx, token, true)
+	if err != nil {
+		return nil, err
+	}
+	if state.Kind != TokenKindAccess {
+		return nil, ErrTokenInvalid
+	}
+	state.Token = TokenValue(strings.TrimSpace(string(token)))
+	return NewAuthContext(&state), nil
+}
+
+// The returned value borrows nested fields. Only mutate top-level fields
+// here, and copy mutable data before writing to the Store or returning it.
+func (m *Manager) readTokenState(ctx context.Context, token TokenValue, allowAutoRenew bool) (TokenState, error) {
 	ctx = normalizeContext(ctx)
 	key := storeKey(token)
 	if key == "" {
-		return nil, ErrEmptyToken
+		return TokenState{}, ErrEmptyToken
 	}
 
 	stored, ok, err := m.store.GetTokenState(ctx, key)
 	if err != nil {
-		return nil, err
+		return TokenState{}, err
 	}
 	if !ok || stored == nil {
-		return nil, ErrTokenNotFound
+		return TokenState{}, ErrTokenNotFound
 	}
-	// A Store may lend the raw snapshot. Only mutate our own copy.
-	state := stored.Clone()
+	state := *stored
 	state.Normalize()
 
 	if state.Status != TokenStatusActive {
-		return nil, ErrTokenInvalid
+		return TokenState{}, ErrTokenInvalid
 	}
 
 	now := m.now()
 	if state.IsExpired(now) {
 		_ = m.store.DeleteTokenState(ctx, key)
-		return nil, ErrTokenNotFound
+		return TokenState{}, ErrTokenNotFound
 	}
 
 	if allowAutoRenew && m.config.AutoRenew && state.Kind == TokenKindAccess {
@@ -259,28 +285,30 @@ func (m *Manager) getTokenState(ctx context.Context, token TokenValue, allowAuto
 			expiresAt := now.Add(m.config.ActiveTimeout).UTC()
 			state.ExpiresAt = &expiresAt
 		}
-		ttl := m.remainingTTL(now, state)
-		updated, err := m.tryUpdateTokenState(ctx, stored, state, ttl)
+		ttl := m.remainingTTL(now, &state)
+		// The write can invalidate the Store's previous loan.
+		next := state.Clone()
+		updated, err := m.tryUpdateTokenState(ctx, stored, next, ttl)
 		if err != nil {
-			return nil, err
+			return TokenState{}, err
 		}
 		if !updated {
 			// A concurrent renew may have won. Revalidate once without writing
 			// again, and never follow the key to a different login.
-			current, err := m.getTokenState(ctx, token, false)
+			current, err := m.readTokenState(ctx, token, false)
 			if errors.Is(err, ErrTokenNotFound) {
-				return nil, ErrTokenInvalid
+				return TokenState{}, ErrTokenInvalid
 			}
 			if err != nil {
-				return nil, err
+				return TokenState{}, err
 			}
 			if current.Kind != TokenKindAccess || current.Subject() != state.Subject() || !current.CreatedAt.Equal(state.CreatedAt) {
-				return nil, ErrTokenInvalid
+				return TokenState{}, ErrTokenInvalid
 			}
 			return current, nil
 		}
 		if err := m.syncSessionTTL(ctx, state.Subject(), ttl); err != nil {
-			return nil, err
+			return TokenState{}, err
 		}
 		m.publish(ctx, Event{
 			Type:      EventRenewTimeout,
@@ -288,8 +316,7 @@ func (m *Manager) getTokenState(ctx context.Context, token TokenValue, allowAuto
 			LoginType: state.LoginType,
 			Token:     state.Token,
 		})
-		// Save may retain the submitted pointer. Detach the public result.
-		return state.Clone(), nil
+		return *next, nil
 	}
 
 	return state, nil

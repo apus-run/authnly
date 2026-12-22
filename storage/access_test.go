@@ -133,6 +133,10 @@ func (s *borrowingStore) SaveTokenState(_ context.Context, state *core.TokenStat
 	if s.fail != nil {
 		return s.fail
 	}
+	// A successful write ends the lifetime of the previous loan.
+	if s.state != nil && len(s.state.Metadata) != 0 {
+		s.state.Metadata[0] = '!'
+	}
 	s.state = state
 	return nil
 }
@@ -173,6 +177,11 @@ func TestBorrowedTokenIsolation(t *testing.T) {
 		must(t, err)
 		if auth.Token != "access" || auth.LoginType != "login" || auth.Kind != core.TokenKindAccess {
 			t.Fatalf("legacy state: %+v", auth)
+		}
+		auth.Metadata[0] = 'x'
+		*auth.ExpiresAt = time.Time{}
+		if s.state.Token != key || string(s.state.Metadata) != `{"n":1}` || s.state.ExpiresAt.IsZero() {
+			t.Fatal("authentication leaked borrowed data")
 		}
 		if _, err := m.GetTokenState(ctx, " \t "); !errors.Is(err, core.ErrEmptyToken) {
 			t.Fatal(err)
