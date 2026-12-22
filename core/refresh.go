@@ -162,7 +162,8 @@ func (m *Manager) Refresh(ctx context.Context, refreshToken, nextAccessToken Tok
 	if m.config.Refresh.RotateRefreshToken && nextAccessToken == flowOpts.nextRefreshToken {
 		return nil, ErrNextRefreshTokenReuse
 	}
-	state, err := m.loadUsableRefreshToken(ctx, refreshToken)
+	key := storeKey(refreshToken)
+	state, err := m.readRefresh(ctx, key, false)
 	if err != nil {
 		return nil, err
 	}
@@ -171,7 +172,7 @@ func (m *Manager) Refresh(ctx context.Context, refreshToken, nextAccessToken Tok
 	}
 	// Both modes claim the refresh before touching access/session state. In
 	// reusable mode consumed is an in-flight claim, reactivated only by its owner.
-	state, err = m.consumeUsableRefreshToken(ctx, refreshToken)
+	state, err = m.readRefresh(ctx, key, true)
 	if err != nil {
 		return nil, err
 	}
@@ -230,7 +231,7 @@ func (m *Manager) Refresh(ctx context.Context, refreshToken, nextAccessToken Tok
 	if m.config.Refresh.RotateRefreshToken {
 		nextRefreshState = m.newRefreshState(flowOpts.nextRefreshToken, tokenState)
 		// RotatedFrom 是旧 refresh 的引用，同样以存储键（哈希）记录，避免明文落库。
-		nextRefreshState.Refresh.RotatedFrom = storeKey(refreshToken)
+		nextRefreshState.Refresh.RotatedFrom = key
 		nextRefreshState.Refresh.LastUsedAt = utcTimePtr(now)
 	} else {
 		if state.Refresh == nil {
@@ -324,9 +325,17 @@ func (m *Manager) validateNextAccessToken(state *TokenState, nextAccessToken, ne
 	return nil
 }
 
-func (m *Manager) loadUsableRefreshToken(ctx context.Context, refreshToken TokenValue) (*TokenState, error) {
-	key := storeKey(refreshToken)
-	state, ok, err := m.store.GetTokenState(ctx, key)
+// Check both the preliminary read and the snapshot returned by the claim.
+// Only the preliminary read can evict an expired credential.
+func (m *Manager) readRefresh(ctx context.Context, key TokenValue, claim bool) (*TokenState, error) {
+	var state *TokenState
+	var ok bool
+	var err error
+	if claim {
+		state, ok, err = m.consumeTokenState(ctx, key, TokenKindRefresh)
+	} else {
+		state, ok, err = m.store.GetTokenState(ctx, key)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -341,28 +350,9 @@ func (m *Manager) loadUsableRefreshToken(ctx context.Context, refreshToken Token
 		return nil, ErrRefreshTokenRevoked
 	}
 	if state.IsExpired(m.now()) {
-		_ = m.store.DeleteTokenState(ctx, key)
-		return nil, ErrRefreshTokenExpired
-	}
-	return state, nil
-}
-
-func (m *Manager) consumeUsableRefreshToken(ctx context.Context, refreshToken TokenValue) (*TokenState, error) {
-	state, ok, err := m.consumeTokenState(ctx, storeKey(refreshToken), TokenKindRefresh)
-	if err != nil {
-		return nil, err
-	}
-	if !ok || state == nil {
-		return nil, ErrRefreshTokenNotFound
-	}
-	state.Normalize()
-	if state.Kind != TokenKindRefresh {
-		return nil, ErrUnsupportedKind
-	}
-	if state.Status != TokenStatusActive {
-		return nil, ErrRefreshTokenRevoked
-	}
-	if state.IsExpired(m.now()) {
+		if !claim {
+			_ = m.store.DeleteTokenState(ctx, key)
+		}
 		return nil, ErrRefreshTokenExpired
 	}
 	return state, nil
