@@ -315,6 +315,11 @@ func TestEventBusListenerErrorsAndPanicsDoNotBreakFlow(t *testing.T) {
 	var called int
 	bus.Register(core.ListenerFunc(func(context.Context, core.Event) error {
 		called++
+		bus.Clear()
+		bus.Register(core.ListenerFunc(func(context.Context, core.Event) error {
+			t.Error("listener received an earlier event")
+			return nil
+		}))
 		return errors.New("listener failed")
 	}))
 	bus.Register(core.ListenerFunc(func(context.Context, core.Event) error {

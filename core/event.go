@@ -75,7 +75,7 @@ func (b *SyncEventBus) Register(listener Listener) {
 
 func (b *SyncEventBus) Publish(ctx context.Context, event Event) {
 	b.mu.RLock()
-	listeners := append([]Listener(nil), b.listeners...)
+	listeners := b.listeners
 	b.mu.RUnlock()
 
 	for _, listener := range listeners {

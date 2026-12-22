@@ -10,7 +10,8 @@ import (
 type EventErrorHandler func(ctx context.Context, event Event, err error)
 
 type AsyncEventBus struct {
-	mu           sync.Mutex
+	mu sync.Mutex
+	// Register only appends and Clear detaches. Published prefixes stay immutable.
 	listeners    []Listener
 	queue        chan asyncEventJob
 	workerCount  int
@@ -94,7 +95,7 @@ func (b *AsyncEventBus) Publish(ctx context.Context, event Event) {
 	job := asyncEventJob{
 		ctx:          ctx,
 		event:        event,
-		listeners:    append([]Listener(nil), b.listeners...),
+		listeners:    b.listeners,
 		errorHandler: b.errorHandler,
 	}
 	// Close waits for this job. Release the lock before a full queue can

@@ -49,15 +49,18 @@ func TestAsyncEventBusDispatchErrorAndPanicHandling(t *testing.T) {
 func TestAsyncEventBusSnapshotsListenersAtPublish(t *testing.T) {
 	started := make(chan struct{})
 	release := make(chan struct{})
-	var lateHandled int32
+	var lateHandled, queuedHandled int32
 	bus := core.NewAsyncEventBus(
 		core.WithEventQueueSize(2),
 		core.WithEventWorkerCount(1),
 	)
 	bus.Register(core.ListenerFunc(func(_ context.Context, event core.Event) error {
-		if event.LoginID == "block" {
+		switch event.LoginID {
+		case "block":
 			close(started)
 			<-release
+		case "queued":
+			atomic.AddInt32(&queuedHandled, 1)
 		}
 		return nil
 	}))
@@ -69,6 +72,7 @@ func TestAsyncEventBusSnapshotsListenersAtPublish(t *testing.T) {
 		t.Fatal("blocking listener was not started")
 	}
 	bus.Publish(context.Background(), core.Event{Type: core.EventLogin, LoginID: "queued"})
+	bus.Clear()
 	bus.Register(core.ListenerFunc(func(_ context.Context, event core.Event) error {
 		if event.LoginID == "queued" {
 			atomic.AddInt32(&lateHandled, 1)
@@ -81,6 +85,9 @@ func TestAsyncEventBusSnapshotsListenersAtPublish(t *testing.T) {
 	defer cancel()
 	if err := bus.Flush(ctx); err != nil {
 		t.Fatalf("Flush failed: %v", err)
+	}
+	if atomic.LoadInt32(&queuedHandled) != 1 {
+		t.Fatal("Clear removed the listener of a queued event")
 	}
 	if atomic.LoadInt32(&lateHandled) != 0 {
 		t.Fatal("listener registered after Publish should not receive queued event")
