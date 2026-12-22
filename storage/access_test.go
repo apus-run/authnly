@@ -1,11 +1,15 @@
 package storage_test
 
 import (
+	"context"
+	"errors"
+
 	"testing"
 	"time"
 
 	"github.com/apus-run/authnly/core"
 	"github.com/apus-run/authnly/plugins"
+	"github.com/apus-run/authnly/storage/memory"
 )
 
 func TestExpiryAndSnapshotBoundaries(t *testing.T) {
@@ -115,4 +119,52 @@ func TestAutoRenewDoesNotFollowReassignedKey(t *testing.T) {
 			t.Fatal("accepted after logout")
 		}
 	})
+}
+
+// This third-party Store retains the pointer passed to Save and lends it to
+// readers. Returning plaintext must never change the retained credential.
+type borrowingStore struct {
+	core.Store
+	state *core.TokenState
+}
+
+func (s *borrowingStore) SaveTokenState(_ context.Context, state *core.TokenState, _ time.Duration) error {
+	s.state = state
+	return nil
+}
+
+func (s *borrowingStore) GetTokenState(_ context.Context, key core.TokenValue) (*core.TokenState, bool, error) {
+	if s.state == nil || s.state.Token != key {
+		return nil, false, nil
+	}
+	return s.state, true, nil
+}
+
+func TestBorrowedTokenIsolation(t *testing.T) {
+	for _, renew := range []bool{false, true} {
+		cfg := core.DefaultConfig()
+		cfg.AutoRenew = renew
+		cfg.ActiveTimeout = time.Hour
+		s := &borrowingStore{Store: memory.NewStore()}
+		m := core.NewManager(s, core.WithConfig(cfg))
+		login, err := m.Login(ctx, "alice", "  access ", core.WithMetadata([]byte(`{"n":1}`)))
+		must(t, err)
+		key := s.state.Token
+		login.Metadata[0] = 'x'
+		login.Token = "changed"
+		*login.ExpiresAt = time.Time{}
+		for _, token := range []core.TokenValue{"access", " \taccess\n", "\u3000access\u00a0"} {
+			state, err := m.GetTokenState(ctx, token)
+			must(t, err)
+			if state.Token != "access" || s.state.Token != key || string(state.Metadata) != `{"n":1}` || state.ExpiresAt.IsZero() {
+				t.Fatal("aliased credential or snapshot")
+			}
+			state.Metadata[0] = 'x'
+			state.Token = "other"
+			*state.ExpiresAt = time.Time{}
+		}
+		if _, err := m.GetTokenState(ctx, " \t "); !errors.Is(err, core.ErrEmptyToken) {
+			t.Fatal(err)
+		}
+	}
 }
