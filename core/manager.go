@@ -202,13 +202,7 @@ func (m *Manager) getTokenState(ctx context.Context, token TokenValue, allowAuto
 			expiresAt := now.Add(m.config.ActiveTimeout).UTC()
 			state.ExpiresAt = &expiresAt
 		}
-		ttl := time.Duration(0)
-		if state.ExpiresAt != nil {
-			ttl = state.ExpiresAt.Sub(now)
-			if ttl <= 0 {
-				ttl = 0
-			}
-		}
+		ttl := m.remainingTTL(now, state)
 		updated, err := m.tryUpdateTokenState(ctx, expected, state, ttl)
 		if err != nil {
 			return nil, err
