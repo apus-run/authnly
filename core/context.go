@@ -22,19 +22,15 @@ func NewAuthContext(state *TokenState) *AuthContext {
 	if state == nil {
 		return nil
 	}
-	auth := &AuthContext{
+	return &AuthContext{
 		Token:     state.Token,
 		Kind:      state.Kind,
 		LoginID:   state.LoginID,
 		LoginType: state.LoginType,
 		Device:    state.Device,
 		Metadata:  cloneRawMessage(state.Metadata),
+		ExpiresAt: cloneTimePtrUTC(state.ExpiresAt),
 	}
-	if state.ExpiresAt != nil {
-		expiresAt := state.ExpiresAt.UTC()
-		auth.ExpiresAt = &expiresAt
-	}
-	return auth
 }
 
 func WithAuth(ctx context.Context, auth *AuthContext) context.Context {
