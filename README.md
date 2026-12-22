@@ -199,7 +199,7 @@ if err != nil {
 _ = state
 ```
 
-同一个 nonce 只能被成功消费一次。重复消费会返回 `core.ErrNonceReplayed`。
+同一个 nonce 只能被成功消费一次。重复消费会返回 `core.ErrNonceReplayed`。`RequireNonce` 只要求成功消费，主体与用途由业务校验。登录失败不会恢复已消费的 nonce。仅实现 `core.Store` 时，对 nonce 调用 `Renew` 返回 `core.ErrUnsupportedKind`，避免普通写入恢复已消费的状态。
 
 ## 在线 token 与按设备踢下线
 

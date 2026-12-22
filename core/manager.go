@@ -206,6 +206,10 @@ func (m *Manager) Renew(ctx context.Context, token TokenValue, ttl time.Duration
 	if err != nil {
 		return err
 	}
+	// A blind save could turn a concurrently consumed nonce back into an active one.
+	if state.Kind == TokenKindNonce && m.atomicStore == nil {
+		return ErrUnsupportedKind
+	}
 
 	expected := state.Clone()
 	now := m.now()

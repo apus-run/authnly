@@ -2,6 +2,7 @@ package database_test
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -471,5 +472,35 @@ func TestStoreDeleteTokenStatesByKindKeepsOtherKinds(t *testing.T) {
 	refresh, _ := store.FindTokenStates(ctx, subject, core.TokenKindRefresh)
 	if len(refresh) != 0 {
 		t.Fatalf("refresh token should be deleted, got %d", len(refresh))
+	}
+}
+
+// Simulate a conditional UPDATE that loses its race. A successful SELECT
+// alone never grants the caller ownership of a consumed credential.
+func TestConsumeNeedsOneUpdatedRow(t *testing.T) {
+	ctx := t.Context()
+	p, err := db.NewDB(sqlite.Open(filepath.Join(t.TempDir(), "claim.db")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := p.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	s := dbstore.NewStore(p)
+	if err = s.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	n := tokenState("key", "alice", "login")
+	n.Kind = core.TokenKindNonce
+	if err = s.SaveTokenState(ctx, n, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if err = p.DB(ctx).Exec("CREATE TRIGGER skip_claim BEFORE UPDATE ON token_states BEGIN SELECT RAISE(IGNORE); END").Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = s.ConsumeTokenState(ctx, n.Token); !errors.Is(err, core.ErrTokenInvalid) {
+		t.Fatalf("missed update returned %v", err)
 	}
 }
