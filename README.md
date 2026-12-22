@@ -228,6 +228,10 @@ _ = states
 
 按设备登出仅从未过期的 access 查找关联 refresh。access 已过期时，仍可用 `RevokeRefreshToken` 撤销指定 refresh。多个 access 共享同一个 Session，最后一次同步的 TTL 生效，可能早于其他 access 到期。
 
+## Redis 存储范围
+
+默认键布局用于单实例 Redis。Redis Cluster 上，令牌和旧消费标记可能分属不同槽，读取和写入都会返回 `CROSSSLOT`。共用 hash tag 会改变键名并把数据集中在同一槽，不能直接兼容现有数据。当前不支持跨槽操作。
+
 ## 数据库存储迁移
 
 `storage/database` 使用 GORM `AutoMigrate` 建表。使用数据库 store 时，在创建 `core.Manager` 前调用一次：
