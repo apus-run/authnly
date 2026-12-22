@@ -344,42 +344,167 @@ func TestSingleSessionReboundRefresh(t *testing.T) {
 	})
 }
 
+// Check the failed operation's own events. The peer has its own bus and
+// reads the session with a live context, even when the request was canceled.
+func checkFailure(t *testing.T, peer *core.Manager, bus core.EventBus, want core.EventType) func() {
+	t.Helper()
+	session := core.NewSession("alice")
+	session.Set("marker", "kept")
+	must(t, peer.SaveSession(ctx, session))
+	var events []core.EventType
+	bus.Register(core.ListenerFunc(func(_ context.Context, e core.Event) error {
+		events = append(events, e.Type)
+		return nil
+	}))
+	return func() {
+		t.Helper()
+		got, err := peer.GetSession(ctx, "alice")
+		must(t, err)
+		if got.GetString("marker") != "kept" || len(events) != 1 || events[0] != want {
+			t.Fatalf("session marker=%q events=%v, want kept and [%v]", got.GetString("marker"), events, want)
+		}
+	}
+}
+
+type failActivation struct {
+	core.Store
+	core.AtomicStore
+	before func() error
+}
+
+func (s failActivation) CompareAndSwapTokenState(c context.Context, before, after *core.TokenState, ttl time.Duration) (bool, error) {
+	if after.Kind == core.TokenKindAccess && after.Status == core.TokenStatusActive {
+		if err := s.before(); err != nil {
+			return false, err
+		}
+	}
+	return s.AtomicStore.CompareAndSwapTokenState(c, before, after, ttl)
+}
+
+func TestRefreshFailedActivation(t *testing.T) {
+	for _, rotate := range []bool{false, true} {
+		for _, takeover := range []bool{false, true} {
+			for _, failure := range []error{context.Canceled, errors.New("write refused")} {
+				t.Run(fmt.Sprintf("rotate=%t/takeover=%t/%v", rotate, takeover, failure), func(t *testing.T) {
+					twoClients(t, func(t *testing.T, s, other core.Store) {
+						cfg := core.DefaultConfig()
+						cfg.Refresh.RotateRefreshToken = rotate
+						peer := core.NewManager(other, core.WithConfig(cfg))
+						pair, err := peer.LoginWithRefresh(ctx, "alice", "a", "r")
+						must(t, err)
+						bus := core.NewEventBus()
+						check := checkFailure(t, peer, bus, core.EventLogout)
+						req, cancel := context.WithCancel(ctx)
+						defer cancel()
+						wrapped := failActivation{s, s.(core.AtomicStore), func() error {
+							key := core.TokenValue("r")
+							if rotate {
+								key = "s"
+							}
+							checkAccess(t, peer, "b", false)
+							committed, readErr := peer.GetTokenState(ctx, key)
+							must(t, readErr)
+							if committed.Kind != core.TokenKindRefresh || committed.Refresh == nil || committed.Refresh.AccessToken == pair.RefreshState.Refresh.AccessToken {
+								t.Fatal("new refresh link not committed before activation")
+							}
+							if takeover {
+								pair, err = peer.Refresh(ctx, key, "c", core.WithNextRefreshToken("t"))
+								must(t, err)
+							}
+							if failure == context.Canceled {
+								cancel()
+								return nil
+							}
+							return failure
+						}}
+						m := core.NewManager(wrapped, core.WithConfig(cfg), core.WithEventBus(bus))
+						result, err := m.Refresh(req, "r", "b", core.WithNextRefreshToken("s"))
+						if result != nil || !errors.Is(err, failure) {
+							t.Fatalf("refresh returned %v, %v", result, err)
+						}
+						check()
+						checkAccess(t, peer, "a", false)
+						checkAccess(t, peer, "b", false)
+						checkAccess(t, peer, "c", takeover)
+						if !rotate {
+							current, err := peer.GetTokenState(ctx, "r")
+							must(t, err)
+							if current.Refresh.AccessToken != pair.RefreshState.Refresh.AccessToken {
+								t.Fatal("compensation changed refresh link")
+							}
+						}
+						checkRefresh(t, peer, "r", !rotate, core.DefaultLoginType)
+						checkRefresh(t, peer, "s", false, core.DefaultLoginType)
+						checkRefresh(t, peer, "t", rotate && takeover, core.DefaultLoginType)
+					})
+				})
+			}
+		}
+	}
+}
+
 type failSecondDelete struct {
 	core.Store
 	core.AtomicStore
-	calls int
+	calls  int
+	before func() error
 }
 
 func (s *failSecondDelete) DeleteTokenState(c context.Context, key core.TokenValue) error {
 	s.calls++
 	if s.calls == 2 {
-		return context.Canceled
+		if err := s.before(); err != nil {
+			return err
+		}
 	}
 	return s.Store.DeleteTokenState(c, key)
 }
 
 func TestSingleSessionPartialReplacement(t *testing.T) {
-	stores(t, func(t *testing.T, s core.Store) {
-		base := core.NewManager(s)
-		for _, v := range []core.TokenValue{"old1", "old2"} {
-			_, err := base.Login(ctx, "alice", v)
-			must(t, err)
+	for _, paired := range []bool{false, true} {
+		for _, failure := range []error{context.Canceled, errors.New("delete refused")} {
+			t.Run(fmt.Sprintf("paired=%t/%v", paired, failure), func(t *testing.T) {
+				twoClients(t, func(t *testing.T, s, other core.Store) {
+					peer := core.NewManager(other)
+					for _, v := range []core.TokenValue{"old1", "old2"} {
+						_, err := peer.Login(ctx, "alice", v)
+						must(t, err)
+					}
+					cfg := core.DefaultConfig()
+					cfg.Concurrent = false
+					bus := core.NewEventBus()
+					check := checkFailure(t, peer, bus, core.EventReplaced)
+					req, cancel := context.WithCancel(ctx)
+					defer cancel()
+					wrapped := &failSecondDelete{Store: s, AtomicStore: s.(core.AtomicStore), before: func() error {
+						_, err := peer.LoginWithRefresh(ctx, "alice", "later", "later-r")
+						must(t, err)
+						if failure == context.Canceled {
+							cancel()
+							return nil
+						}
+						return failure
+					}}
+					m := core.NewManager(wrapped, core.WithConfig(cfg), core.WithEventBus(bus))
+					var err error
+					if paired {
+						_, err = m.LoginWithRefresh(req, "alice", "new", "new-r")
+					} else {
+						_, err = m.Login(req, "alice", "new")
+					}
+					if !errors.Is(err, failure) || wrapped.calls != 2 {
+						t.Fatalf("deletes=%d err=%v", wrapped.calls, err)
+					}
+					check()
+					checkAccess(t, peer, "new", false)
+					checkRefresh(t, peer, "new-r", false, core.DefaultLoginType)
+					checkAccess(t, peer, "later", true)
+					live := peer.IsValid(ctx, "old1")
+					checkAccess(t, peer, "old1", live)
+					checkAccess(t, peer, "old2", !live)
+					checkRefresh(t, peer, "later-r", true, core.DefaultLoginType)
+				})
+			})
 		}
-		cfg := core.DefaultConfig()
-		cfg.Concurrent = false
-		bus := core.NewEventBus()
-		var events []core.EventType
-		bus.Register(core.ListenerFunc(func(_ context.Context, e core.Event) error {
-			events = append(events, e.Type)
-			return nil
-		}))
-		m := core.NewManager(&failSecondDelete{Store: s, AtomicStore: s.(core.AtomicStore)}, core.WithConfig(cfg), core.WithEventBus(bus))
-		_, err := m.Login(ctx, "alice", "new")
-		if !errors.Is(err, context.Canceled) || len(events) != 1 || events[0] != core.EventReplaced {
-			t.Fatalf("partial replacement: %v %v", err, events)
-		}
-		if base.IsValid(ctx, "new") || base.IsValid(ctx, "old1") == base.IsValid(ctx, "old2") {
-			t.Fatal("expected one original login to survive")
-		}
-	})
+	}
 }
