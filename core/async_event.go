@@ -10,13 +10,14 @@ import (
 type EventErrorHandler func(ctx context.Context, event Event, err error)
 
 type AsyncEventBus struct {
-	mu           sync.RWMutex
+	mu           sync.Mutex
 	listeners    []Listener
 	queue        chan asyncEventJob
 	workerCount  int
 	errorHandler EventErrorHandler
 
-	wg        sync.WaitGroup
+	pending   int
+	idle      chan struct{}
 	closeOnce sync.Once
 	closed    bool
 }
@@ -80,15 +81,16 @@ func (b *AsyncEventBus) Register(listener Listener) {
 }
 
 func (b *AsyncEventBus) Publish(ctx context.Context, event Event) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	b.mu.RLock()
-	if b.closed {
-		b.mu.RUnlock()
+	ctx = normalizeContext(ctx)
+	if ctx.Err() != nil {
 		return
 	}
-	b.wg.Add(1)
+	b.mu.Lock()
+	if b.closed {
+		b.mu.Unlock()
+		return
+	}
+	b.pending++
 	job := asyncEventJob{
 		ctx:          ctx,
 		event:        event,
@@ -97,11 +99,11 @@ func (b *AsyncEventBus) Publish(ctx context.Context, event Event) {
 	}
 	// Close waits for this job. Release the lock before a full queue can
 	// block a worker that needs to register or clear listeners.
-	b.mu.RUnlock()
+	b.mu.Unlock()
 	select {
 	case b.queue <- job:
 	case <-ctx.Done():
-		b.wg.Done()
+		b.done()
 	}
 }
 
@@ -112,54 +114,60 @@ func (b *AsyncEventBus) Clear() {
 }
 
 func (b *AsyncEventBus) ListenerCount() int {
-	b.mu.RLock()
-	defer b.mu.RUnlock()
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	return len(b.listeners)
 }
 
+func (b *AsyncEventBus) done() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.pending--
+	if b.pending == 0 && b.idle != nil {
+		close(b.idle)
+		b.idle = nil
+	}
+}
+
+// Flush waits for the next idle point, including publishers waiting for space.
+// A later burst cannot reopen the channel observed by an earlier waiter.
 func (b *AsyncEventBus) Flush(ctx context.Context) error {
+	b.mu.Lock()
+	if b.pending == 0 {
+		b.mu.Unlock()
+		return nil
+	}
+	if b.idle == nil {
+		b.idle = make(chan struct{})
+	}
+	idle := b.idle
+	b.mu.Unlock()
+
 	ctx = normalizeContext(ctx)
-	done := make(chan struct{})
-	go func() {
-		b.wg.Wait()
-		close(done)
-	}()
 	select {
-	case <-done:
+	case <-idle:
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()
 	}
 }
 
+// Close stops admission immediately. After cancellation Close can be retried.
 func (b *AsyncEventBus) Close(ctx context.Context) error {
-	ctx = normalizeContext(ctx)
 	b.mu.Lock()
-	if b.closed {
-		b.mu.Unlock()
-		if err := b.Flush(ctx); err != nil {
-			return err
-		}
-		b.closeOnce.Do(func() {
-			close(b.queue)
-		})
-		return nil
-	}
 	b.closed = true
 	b.mu.Unlock()
 	if err := b.Flush(ctx); err != nil {
 		return err
 	}
-	b.closeOnce.Do(func() {
-		close(b.queue)
-	})
+	b.closeOnce.Do(func() { close(b.queue) })
 	return nil
 }
 
 func (b *AsyncEventBus) worker() {
 	for job := range b.queue {
 		b.dispatch(job.ctx, job.event, job.listeners, job.errorHandler)
-		b.wg.Done()
+		b.done()
 	}
 }
 

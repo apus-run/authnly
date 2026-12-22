@@ -144,3 +144,143 @@ func TestAsyncEventBusFullQueueReentry(t *testing.T) {
 		t.Fatalf("delivered %v, publisher error %v", delivered, ctx.Err())
 	}
 }
+
+func TestAsyncEventBusConcurrentFlush(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	bus := core.NewAsyncEventBus(core.WithEventWorkerCount(2))
+	var handled atomic.Int32
+	bus.Register(core.ListenerFunc(func(context.Context, core.Event) error {
+		handled.Add(1)
+		return nil
+	}))
+	const count = 10000
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range count {
+			bus.Publish(ctx, core.Event{})
+		}
+	}()
+	for range count {
+		if err := bus.Flush(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	<-done
+	if err := bus.Close(ctx); err != nil || handled.Load() != count {
+		t.Fatalf("close: %v, handled %d", err, handled.Load())
+	}
+}
+
+func TestAsyncEventBusCancelAndRetry(t *testing.T) {
+	bus := core.NewAsyncEventBus()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := bus.Flush(ctx); err != nil {
+		t.Fatalf("idle flush: %v", err)
+	}
+	started, release := make(chan struct{}), make(chan struct{})
+	var handled atomic.Int32
+	bus.Register(core.ListenerFunc(func(context.Context, core.Event) error {
+		if handled.Add(1) == 1 {
+			close(started)
+			<-release
+		}
+		return nil
+	}))
+	bus.Publish(t.Context(), core.Event{})
+	<-started
+	for _, wait := range []func(context.Context) error{bus.Flush, bus.Close} {
+		if err := wait(ctx); !errors.Is(err, context.Canceled) {
+			t.Errorf("waiting for blocked job: %v", err)
+		}
+	}
+	bus.Publish(t.Context(), core.Event{})
+	close(release)
+	for range 2 {
+		if err := bus.Close(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if handled.Load() != 1 {
+		t.Fatal("accepted job after Close")
+	}
+}
+
+func TestAsyncEventBusCanceledPublisherAndNextBurst(t *testing.T) {
+	bus := core.NewAsyncEventBus(core.WithEventQueueSize(1))
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	started, release := make(chan struct{}), make(chan struct{})
+	var delivered []string
+	bus.Register(core.ListenerFunc(func(_ context.Context, e core.Event) error {
+		if e.LoginID == "first" {
+			close(started)
+			<-release
+		}
+		delivered = append(delivered, e.LoginID)
+		return nil
+	}))
+	bus.Publish(ctx, core.Event{LoginID: "first"})
+	<-started
+	bus.Publish(ctx, core.Event{LoginID: "queued"})
+	blocked, abort := context.WithCancel(ctx)
+	ready, stopped := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(stopped)
+		bus.Publish(publishContext{blocked, ready}, core.Event{LoginID: "canceled"})
+	}()
+	<-ready
+	abort()
+	<-stopped
+	close(release)
+	if err := bus.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+	bus.Publish(ctx, core.Event{LoginID: "next"})
+	if err := bus.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(delivered, []string{"first", "queued", "next"}) {
+		t.Fatal(delivered)
+	}
+}
+
+// Stop a waiter after it has subscribed to the current busy interval.
+type pausedWait struct {
+	context.Context
+	ready, resume chan struct{}
+}
+
+func (c pausedWait) Done() <-chan struct{} {
+	close(c.ready)
+	<-c.resume
+	return c.Context.Done()
+}
+
+func TestAsyncEventBusFlushDoesNotWaitForNextBurst(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	bus := core.NewAsyncEventBus()
+	release := make(chan struct{})
+	bus.Register(core.ListenerFunc(func(context.Context, core.Event) error { <-release; return nil }))
+	bus.Publish(ctx, core.Event{})
+	wait := pausedWait{ctx, make(chan struct{}), make(chan struct{})}
+	done := make(chan error, 1)
+	go func() { done <- bus.Flush(wait) }()
+	<-wait.ready
+	release <- struct{}{}
+	if err := bus.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+	bus.Publish(ctx, core.Event{})
+	close(wait.resume)
+	if err := <-done; err != nil {
+		t.Error(err)
+	}
+	close(release)
+	if err := bus.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
