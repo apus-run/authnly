@@ -107,7 +107,7 @@ func (m *Manager) LoginWithRefresh(ctx context.Context, loginID string, accessTo
 	})
 	return &LoginResult{
 		TokenState:   withPlaintextToken(accessState, accessToken),
-		RefreshState: withPlaintextToken(refreshState, refreshToken),
+		RefreshState: withPlaintextToken(refreshState.Clone(), refreshToken),
 	}, nil
 }
 
@@ -266,7 +266,7 @@ func (m *Manager) Refresh(ctx context.Context, refreshToken, nextAccessToken Tok
 	}
 	return &LoginResult{
 		TokenState:   withPlaintextToken(tokenState, nextAccessToken),
-		RefreshState: withPlaintextToken(nextRefreshState, plaintextRefresh),
+		RefreshState: withPlaintextToken(nextRefreshState.Clone(), plaintextRefresh),
 	}, nil
 }
 

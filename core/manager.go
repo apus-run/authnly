@@ -166,7 +166,6 @@ func (m *Manager) GetTokenState(ctx context.Context, token TokenValue) (*TokenSt
 	if err != nil {
 		return nil, err
 	}
-	// 内部 state.Token 为存储键（哈希），交还调用方时注入其传入的明文 token。
 	return withPlaintextToken(state, token), nil
 }
 
@@ -593,7 +592,7 @@ func (m *Manager) consumeTokenState(ctx context.Context, token TokenValue, kind 
 // 派生存储键，Store 始终只见哈希、从不接触明文。
 //
 // 注意：该转换是本库的存储边界约定——TokenState.Token 在库内部恒为存储键（哈希），
-// 明文仅作为局部变量存在，只有在把状态交还外部调用方时才由 withPlaintextToken 注入。
+// 明文仅作为局部变量存在，只在把独立快照交还外部调用方时注入。
 func storeKey(token TokenValue) TokenValue {
 	trimmed := strings.TrimSpace(string(token))
 	if trimmed == "" {
@@ -605,17 +604,8 @@ func storeKey(token TokenValue) TokenValue {
 	return TokenValue(string(encoded[:]))
 }
 
-// withPlaintextToken 返回一个把 Token 字段还原为明文的克隆，仅用于把状态交还给
-// 外部调用方。
-//
-// 危险约束：该克隆绝不能再存回 Store —— 一旦以明文 Token 落库，本文件建立的
-// “明文永不落库”不变量即被打破。库内部所有会重新保存状态的路径都必须使用
-// Token 为哈希的原状态，而非本函数的返回值。
+// withPlaintextToken 只接收独立快照。注入明文后禁止将其写回 Store。
 func withPlaintextToken(state *TokenState, plaintext TokenValue) *TokenState {
-	if state == nil {
-		return nil
-	}
-	clone := state.Clone()
-	clone.Token = TokenValue(strings.TrimSpace(string(plaintext)))
-	return clone
+	state.Token = TokenValue(strings.TrimSpace(string(plaintext)))
+	return state
 }
