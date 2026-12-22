@@ -16,6 +16,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"time"
 
@@ -93,7 +94,25 @@ func NewStore(provider db.Provider, opts ...Option) *Store {
 
 // Migrate 自动建表，应在使用 Store 前调用一次。对已存在的旧表会补充 kind/status 列。
 func (s *Store) Migrate(ctx context.Context) error {
-	return s.db.DB(ctx).AutoMigrate(&tokenStateRecord{}, &sessionRecord{})
+	conn := s.db.DB(ctx)
+	if conn.Name() != "mysql" {
+		return conn.AutoMigrate(&tokenStateRecord{}, &sessionRecord{})
+	}
+	// MariaDB and MySQL often default to case-insensitive primary keys.
+	// Only set defaults for new tables. Rebuilding existing keys is an
+	// explicit operator migration, never a side effect of application startup.
+	var unsafeColumns []string
+	err := conn.Raw(`SELECT CONCAT(table_name,'.',column_name) FROM information_schema.columns
+		WHERE table_schema = DATABASE() AND table_name IN ('sessions','token_states')
+		AND column_name IN ('login_id','login_type') AND RIGHT(collation_name,4) <> '_bin'`).Scan(&unsafeColumns).Error
+	if err != nil {
+		return err
+	}
+	if len(unsafeColumns) != 0 {
+		return fmt.Errorf("authnly: migrate subject columns %v to a binary collation before use", unsafeColumns)
+	}
+	return conn.Set("gorm:table_options", "CHARACTER SET utf8mb4 COLLATE utf8mb4_bin").
+		AutoMigrate(&tokenStateRecord{}, &sessionRecord{})
 }
 
 func (s *Store) SaveTokenState(ctx context.Context, state *core.TokenState, ttl time.Duration) error {

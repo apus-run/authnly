@@ -233,6 +233,19 @@ if err := store.Migrate(ctx); err != nil {
 
 统一模型下 access / refresh / nonce 均存于同一 `token_states` 表（通过 `kind` / `status` 列区分），`sessions` 表存 Session；对已有旧表，`Migrate` 会自动补充 `kind` / `status` 列。
 
+MySQL 方言的新表使用 `utf8mb4_bin` 区分主体。旧表的 `login_id` 或 `login_type` 使用非二进制排序规则时，`Migrate` 会在执行 DDL 前报出列名。升级前请停写、备份并核对原表定义。以下示例适用于默认列定义，已在 MariaDB 11.4 验证。
+
+```sql
+ALTER TABLE sessions
+  MODIFY login_id VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+  MODIFY login_type VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL;
+ALTER TABLE token_states
+  MODIFY login_id VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin,
+  MODIFY login_type VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin;
+```
+
+完成后重新运行 `Migrate`。排序规则变更无法恢复过去已合并的主体数据，请核查受影响的 Session 和令牌归属。可将 `AUTHNLY_TEST_POSTGRES`、`AUTHNLY_TEST_MARIADB` 设为专用测试库的 DSN，运行 `go test -tags integration -count=1 -run TestDialect ./storage/database`，测试会迁移表并写入数据。
+
 ## gRPC 拦截器
 
 `plugins/grpc` 是独立 go module（避免给核心库引入强制的 gRPC 依赖），提供 server 端校验与 client 端注入：
