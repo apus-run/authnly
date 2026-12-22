@@ -88,7 +88,8 @@ func (s *Store) saveTokenState(ctx context.Context, expected, state *core.TokenS
 		return core.ErrEmptyLoginID
 	}
 
-	expiresAt := expirationFromState(s.now(), clone, ttl)
+	// The earlier of the store TTL and the token deadline is authoritative.
+	expiresAt := clone.EffectiveExpiresAt(s.now(), ttl)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -373,24 +374,11 @@ func (s *Store) deleteTokenLocked(token core.TokenValue) {
 }
 
 func (i *tokenItem) isExpired(now time.Time) bool {
-	if i == nil {
-		return true
-	}
-	if i.expiresAt != nil && !now.Before(*i.expiresAt) {
-		return true
-	}
-	return i.state != nil && i.state.IsExpired(now)
+	return i == nil || (i.expiresAt != nil && !now.Before(*i.expiresAt))
 }
 
 func (i *sessionItem) isExpired(now time.Time) bool {
 	return i == nil || (i.expiresAt != nil && !now.Before(*i.expiresAt))
-}
-
-func expirationFromState(now time.Time, state *core.TokenState, ttl time.Duration) *time.Time {
-	if state == nil {
-		return nil
-	}
-	return state.EffectiveExpiresAt(now, ttl)
 }
 
 func contextErr(ctx context.Context) error {
