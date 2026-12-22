@@ -45,18 +45,23 @@ func (m *Manager) Config() Config {
 }
 
 func (m *Manager) Login(ctx context.Context, loginID string, token TokenValue, opts ...LoginOption) (*TokenState, error) {
+	ctx = normalizeContext(ctx)
 	loginOpts := loginOptions{loginType: DefaultLoginType}
 	option.Apply(&loginOpts, opts...)
-	state, err := m.login(ctx, loginID, token, loginOpts, true)
+	state, err := m.prepareLogin(ctx, loginID, token, loginOpts)
 	if err != nil {
 		return nil, err
 	}
-	// 内部 state.Token 为存储键（哈希），交还调用方时注入其传入的明文 token。
-	return withPlaintextToken(state, token), nil
+	if err := m.store.SaveTokenState(ctx, state, max(m.config.Timeout, 0)); err != nil {
+		return nil, err
+	}
+	if err := m.finishLogin(ctx, state, token); err != nil {
+		return nil, err
+	}
+	return withPlaintextToken(state.Clone(), token), nil
 }
 
-func (m *Manager) login(ctx context.Context, loginID string, token TokenValue, loginOpts loginOptions, enforceNonce bool) (*TokenState, error) {
-	ctx = normalizeContext(ctx)
+func (m *Manager) prepareLogin(ctx context.Context, loginID string, token TokenValue, loginOpts loginOptions) (*TokenState, error) {
 	loginID = strings.TrimSpace(loginID)
 	if loginID == "" {
 		return nil, ErrEmptyLoginID
@@ -66,7 +71,7 @@ func (m *Manager) login(ctx context.Context, loginID string, token TokenValue, l
 		return nil, ErrEmptyToken
 	}
 
-	if enforceNonce && m.config.RequireNonce {
+	if loginOpts.preserveRefresh == "" && m.config.RequireNonce {
 		if loginOpts.nonce == "" {
 			return nil, ErrEmptyNonce
 		}
@@ -107,7 +112,7 @@ func (m *Manager) login(ctx context.Context, loginID string, token TokenValue, l
 		exp := now.Add(ttl).UTC()
 		expiresAt = &exp
 	}
-	state := &TokenState{
+	return &TokenState{
 		Token:        storeKey(token),
 		Kind:         TokenKindAccess,
 		LoginID:      subject.LoginID,
@@ -118,24 +123,18 @@ func (m *Manager) login(ctx context.Context, loginID string, token TokenValue, l
 		ExpiresAt:    expiresAt,
 		Status:       TokenStatusActive,
 		Metadata:     cloneRawMessage(loginOpts.metadata),
-	}
-	if err := m.store.SaveTokenState(ctx, state, ttl); err != nil {
-		return nil, err
-	}
-	if !m.config.Concurrent {
-		if err := m.reconcileAccess(ctx, subject); err != nil {
-			return nil, m.rollbackAccess(ctx, state, err)
-		}
-		m.publish(ctx, Event{Type: EventReplaced, LoginID: subject.LoginID, LoginType: subject.LoginType})
-	}
-	m.publish(ctx, Event{
-		Type:      EventLogin,
-		LoginID:   subject.LoginID,
-		LoginType: subject.LoginType,
-		Token:     token,
-	})
+	}, nil
+}
 
-	return state.Clone(), nil
+func (m *Manager) finishLogin(ctx context.Context, state *TokenState, token TokenValue) error {
+	if !m.config.Concurrent {
+		if err := m.reconcileAccess(ctx, state.Subject()); err != nil {
+			return m.rollbackIssued(ctx, state, err)
+		}
+		m.publish(ctx, Event{Type: EventReplaced, LoginID: state.LoginID, LoginType: state.LoginType})
+	}
+	m.publish(ctx, Event{Type: EventLogin, LoginID: state.LoginID, LoginType: state.LoginType, Token: TokenValue(strings.TrimSpace(string(token)))})
+	return nil
 }
 
 // With distinct fresh keys only a greater login can displace a smaller one.
@@ -145,14 +144,19 @@ func (m *Manager) reconcileAccess(ctx context.Context, subject LoginSubject) err
 	if err != nil || len(states) < 2 {
 		return err
 	}
-	winner := states[0]
-	for _, s := range states[1:] {
-		if s.CreatedAt.After(winner.CreatedAt) || s.CreatedAt.Equal(winner.CreatedAt) && s.Token > winner.Token {
+	// A pending pair may still fail. It cannot displace an active login.
+	var winner *TokenState
+	now := m.now()
+	for _, s := range states {
+		if !s.IsActive(now) {
+			continue
+		}
+		if winner == nil || s.CreatedAt.After(winner.CreatedAt) || s.CreatedAt.Equal(winner.CreatedAt) && s.Token > winner.Token {
 			winner = s
 		}
 	}
 	for _, s := range states {
-		if s.Token != winner.Token {
+		if s.IsActive(now) && s.Token != winner.Token {
 			if err := m.store.DeleteTokenState(ctx, s.Token); err != nil {
 				return err
 			}
@@ -560,7 +564,7 @@ func (m *Manager) tryUpdateTokenState(ctx context.Context, expected, next *Token
 	}
 	// Legacy stores can detect a previously revoked claim. Only AtomicStore
 	// closes the race between this read and the following write.
-	if expected.Kind == TokenKindRefresh && expected.IsConsumed() {
+	if expected.IsConsumed() || expected.Kind == TokenKindRefresh {
 		current, found, err := m.store.GetTokenState(ctx, expected.Token)
 		if err != nil || !found || !reflect.DeepEqual(current, expected) {
 			return false, err
@@ -580,9 +584,10 @@ func (m *Manager) consumeTokenState(ctx context.Context, token TokenValue, kind 
 	if err != nil || !found || state == nil {
 		return state, found, err
 	}
-	state.Normalize()
-	if state.Kind != kind || !state.IsActive(m.now()) {
-		return state, true, nil
+	check := *state
+	check.Normalize()
+	if check.Kind != kind || !check.IsActive(m.now()) {
+		return &check, true, nil
 	}
 	return m.store.ConsumeTokenState(ctx, token)
 }

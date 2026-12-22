@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/apus-run/authnly/core"
+	"github.com/apus-run/authnly/plugins"
 )
 
 // Pause a refresh after its claim while a different manager completes logout.
@@ -69,6 +70,146 @@ func TestLogoutAndRefresh(t *testing.T) {
 			}
 		}
 	}
+}
+
+type accessHook struct {
+	claimHook
+	beforeWrite func(*core.TokenState)
+}
+
+func (s accessHook) CompareAndSwapTokenState(c context.Context, before, after *core.TokenState, ttl time.Duration) (bool, error) {
+	if after.Kind == core.TokenKindAccess {
+		s.beforeWrite(after)
+	}
+	return s.AtomicStore.CompareAndSwapTokenState(c, before, after, ttl)
+}
+
+// An update between the failed refresh's read and its compensating CAS
+// used to keep a derived access alive after a successful subject logout.
+func TestLogoutDuringRefreshCannotLeaveActiveAccess(t *testing.T) {
+	for _, rotate := range []bool{false, true} {
+		t.Run(fmt.Sprintf("rotate=%t", rotate), func(t *testing.T) {
+			stores(t, func(t *testing.T, s core.Store) {
+				cfg := core.DefaultConfig()
+				cfg.Refresh.RotateRefreshToken = rotate
+				base := core.NewManager(s, core.WithConfig(cfg))
+				_, err := base.LoginWithRefresh(ctx, "alice", "a", "r")
+				must(t, err)
+				hook := claimHook{s, s.(core.AtomicStore), func() { must(t, base.LogoutByLoginID(ctx, "alice")) }}
+				wrapped := accessHook{hook, func(after *core.TokenState) {
+					if !after.IsRevoked() {
+						return
+					}
+					if _, err := plugins.Authenticate(ctx, base, "new"); err == nil {
+						must(t, base.MarkOnline(ctx, "new", core.OnlineInfo{ConnectionID: "other"}))
+					}
+				}}
+				_, err = core.NewManager(wrapped, core.WithConfig(cfg)).Refresh(ctx, "r", "new", core.WithNextRefreshToken("next"))
+				if err == nil {
+					t.Fatal("refresh succeeded after logout")
+				}
+				if _, err := plugins.Authenticate(ctx, base, "new"); err == nil {
+					t.Fatal("derived access survived logout")
+				}
+				if base.IsValid(ctx, "r") || base.IsValid(ctx, "next") {
+					t.Fatal("refresh survived logout")
+				}
+			})
+		})
+	}
+}
+
+func TestReissueBeforeAccessActivation(t *testing.T) {
+	for _, rotate := range []bool{false, true} {
+		for _, logout := range []bool{false, true} {
+			t.Run(fmt.Sprintf("rotate=%t/logout=%t", rotate, logout), func(t *testing.T) {
+				stores(t, func(t *testing.T, s core.Store) {
+					cfg := core.DefaultConfig()
+					cfg.Refresh.RotateRefreshToken = rotate
+					base := core.NewManager(s, core.WithConfig(cfg))
+					_, err := base.LoginWithRefresh(ctx, "alice", "a", "r")
+					must(t, err)
+					wrapped := accessHook{claimHook{s, s.(core.AtomicStore), func() {}}, func(after *core.TokenState) {
+						if after.Status != core.TokenStatusActive {
+							return
+						}
+						if base.IsValid(ctx, "new") {
+							t.Fatal("access active before commit")
+						}
+						if logout {
+							must(t, base.LogoutByLoginID(ctx, "alice"))
+						}
+						_, err := base.Login(ctx, "bob", "new")
+						must(t, err)
+					}}
+					bus := core.NewEventBus()
+					bus.Register(core.ListenerFunc(func(_ context.Context, e core.Event) error {
+						if e.Type == core.EventLogin || e.Type == core.EventRefresh {
+							t.Error("published failed issuance")
+						}
+						return nil
+					}))
+					_, err = core.NewManager(wrapped, core.WithConfig(cfg), core.WithEventBus(bus)).Refresh(ctx, "r", "new", core.WithNextRefreshToken("next"))
+					if err == nil || base.IsValid(ctx, "next") {
+						t.Fatal("lost race during activation")
+					}
+					if !logout && !rotate {
+						_, err = base.Refresh(ctx, "r", "retry")
+						must(t, err)
+					}
+					auth, err := plugins.Authenticate(ctx, base, "new")
+					must(t, err)
+					if auth.LoginID != "bob" {
+						t.Fatal("overwrote concurrent login")
+					}
+				})
+			})
+		}
+	}
+}
+
+// Pause the earlier login after reading prior access, before removing refresh.
+type replacementBarrier struct {
+	core.Store
+	core.AtomicStore
+	ready, resume chan struct{}
+}
+
+func (s replacementBarrier) DeleteTokenStates(c context.Context, subject core.LoginSubject, kinds ...core.TokenKind) error {
+	close(s.ready)
+	<-s.resume
+	return s.Store.DeleteTokenStates(c, subject, kinds...)
+}
+
+func TestSingleSessionPendingPairCannotDisplaceLogin(t *testing.T) {
+	stores(t, func(t *testing.T, s core.Store) {
+		cfg := core.DefaultConfig()
+		cfg.Concurrent = false
+		earlier := replacementBarrier{s, s.(core.AtomicStore), make(chan struct{}), make(chan struct{})}
+		done := make(chan error, 1)
+		resume := sync.OnceFunc(func() { close(earlier.resume) })
+		defer resume()
+		go func() {
+			_, err := core.NewManager(earlier, core.WithConfig(cfg)).Login(ctx, "alice", "plain")
+			done <- err
+		}()
+		select {
+		case <-earlier.ready:
+		case err := <-done:
+			t.Fatalf("login skipped replacement: %v", err)
+		case <-time.After(5 * time.Second):
+			t.Fatal("login did not reach replacement")
+		}
+		wrapped := &updateHook{Store: s, AtomicStore: s.(core.AtomicStore), beforeUpdate: func() {
+			resume()
+			must(t, <-done)
+		}}
+		m := core.NewManager(wrapped, core.WithConfig(cfg))
+		_, err := m.LoginWithRefresh(ctx, "alice", "pair", "refresh")
+		if err == nil || !m.IsValid(ctx, "plain") || m.IsValid(ctx, "pair") || m.IsValid(ctx, "refresh") {
+			t.Fatal("an uncommitted pair displaced the successful login")
+		}
+	})
 }
 
 // All logins finish their pre-write work before any credential is visible.

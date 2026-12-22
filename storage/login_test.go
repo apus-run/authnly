@@ -3,6 +3,7 @@ package storage_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -86,5 +87,109 @@ func TestLoginSessionFailure(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A Store may omit defaults and persist timestamps at lower precision.
+type compactStore struct {
+	*memory.Store
+	truncate    bool
+	failRefresh error
+	onFailure   func()
+}
+
+func (s compactStore) SaveTokenState(c context.Context, st *core.TokenState, ttl time.Duration) error {
+	if st.Kind == core.TokenKindRefresh && s.failRefresh != nil {
+		if s.onFailure != nil {
+			s.onFailure()
+		}
+		return s.failRefresh
+	}
+	if s.truncate {
+		st = st.Clone()
+		st.CreatedAt = st.CreatedAt.Truncate(time.Millisecond)
+		st.LastActiveAt = st.LastActiveAt.Truncate(time.Millisecond)
+	}
+	return s.Store.SaveTokenState(c, st, ttl)
+}
+
+func (s compactStore) GetTokenState(c context.Context, key core.TokenValue) (*core.TokenState, bool, error) {
+	st, found, err := s.Store.GetTokenState(c, key)
+	if !s.truncate && found && st.Kind == core.TokenKindAccess && st.LoginType == core.DefaultLoginType {
+		st.Kind, st.LoginType = "", ""
+		if st.Status == core.TokenStatusActive {
+			st.Status = ""
+		}
+	}
+	return st, found, err
+}
+
+func TestPairedIssuanceUsesPersistedSnapshots(t *testing.T) {
+	for _, legacy := range []bool{false, true} {
+		for _, truncate := range []bool{false, true} {
+			t.Run(fmt.Sprintf("legacy=%t/truncate=%t", legacy, truncate), func(t *testing.T) {
+				now := time.Now().UTC().Truncate(time.Millisecond).Add(42)
+				clock := core.Runtime{Now: func() time.Time { return now }}
+				s := &compactStore{Store: memory.NewStore(memory.WithRuntime(clock)), truncate: truncate}
+				var store core.Store = s
+				if legacy {
+					store = legacyWrapper{s}
+				}
+				m := core.NewManager(store, core.WithRuntime(clock))
+				s.failRefresh = errors.New("refresh write failed")
+				s.onFailure = func() {
+					if err := m.MarkOnline(ctx, "a", core.OnlineInfo{}); err == nil {
+						t.Error("uncommitted access was already active")
+					}
+				}
+				_, err := m.LoginWithRefresh(ctx, "alice", "a", "r")
+				if !errors.Is(err, s.failRefresh) || m.IsValid(ctx, "a") {
+					t.Errorf("failed issue: %v, access valid=%t", err, m.IsValid(ctx, "a"))
+				}
+
+				listed, err := m.ListTokenStates(ctx, "alice")
+				must(t, err)
+				if len(listed) != 0 {
+					t.Error("failed issuance leaked a pending access")
+				}
+				s.onFailure = func() {
+					now = now.Add(time.Second)
+					_, err := m.Login(ctx, "alice", "other")
+					must(t, err)
+				}
+				_, err = m.LoginWithRefresh(ctx, "alice", "other", "failed")
+				if !errors.Is(err, s.failRefresh) || !m.IsValid(ctx, "other") {
+					t.Fatal("compensation removed a later issuance")
+				}
+
+				s.failRefresh = nil
+				_, err = m.LoginWithRefresh(ctx, "alice", "b", "r1")
+				must(t, err)
+				_, err = m.Refresh(ctx, "r1", "c", core.WithNextRefreshToken("r2"))
+				must(t, err)
+				if !m.IsValid(ctx, "c") || !m.IsValid(ctx, "r2") || m.IsValid(ctx, "r1") {
+					t.Fatal("rotation lost its successor")
+				}
+			})
+		}
+	}
+}
+
+func TestRenewWithOmittedDefaults(t *testing.T) {
+	now := time.Now().UTC()
+	clock := core.Runtime{Now: func() time.Time { return now }}
+	s := &compactStore{Store: memory.NewStore(memory.WithRuntime(clock))}
+	cfg := core.DefaultConfig()
+	cfg.Timeout = time.Minute
+	cfg.AutoRenew = true
+	cfg.ActiveTimeout = time.Hour
+	m := core.NewManager(s, core.WithConfig(cfg), core.WithRuntime(clock))
+	_, err := m.Login(ctx, "alice", "a")
+	must(t, err)
+	_, err = plugins.Authenticate(ctx, m, "a")
+	must(t, err)
+	now = now.Add(2 * time.Minute)
+	if !core.NewManager(s, core.WithRuntime(clock)).IsValid(ctx, "a") {
+		t.Fatal("CAS conflict masked failed renewal")
 	}
 }

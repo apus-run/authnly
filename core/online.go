@@ -22,7 +22,7 @@ func WithListLoginType(loginType string) ListTokenOption {
 	}
 }
 
-// ListTokenStates 返回某登录主体下未过期的 access token 状态。
+// ListTokenStates 返回某登录主体下未过期的 access token 状态，跳过尚未激活的签发。
 func (m *Manager) ListTokenStates(ctx context.Context, loginID string, opts ...ListTokenOption) ([]*TokenState, error) {
 	ctx = normalizeContext(ctx)
 	loginID = strings.TrimSpace(loginID)
@@ -39,7 +39,7 @@ func (m *Manager) ListTokenStates(ctx context.Context, loginID string, opts ...L
 	result := make([]*TokenState, 0, len(states))
 	now := m.now()
 	for _, state := range states {
-		if state == nil || state.IsExpired(now) {
+		if state == nil || state.IsConsumed() || state.IsExpired(now) {
 			continue
 		}
 		result = append(result, state.Clone())
