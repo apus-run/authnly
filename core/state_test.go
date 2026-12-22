@@ -110,3 +110,26 @@ func TestStateDomainActionsSetUTCTimestamps(t *testing.T) {
 		t.Fatalf("OfflineAt should be UTC, got %v", access.Online.OfflineAt)
 	}
 }
+
+func TestNormalizeLegacyFieldsIndependently(t *testing.T) {
+	for mask := range 8 {
+		state := core.TokenState{Kind: core.TokenKindRefresh, Status: core.TokenStatusRevoked, LoginType: "staff"}
+		want := state
+		if mask&1 != 0 {
+			state.Kind = ""
+			want.Kind = core.TokenKindAccess
+		}
+		if mask&2 != 0 {
+			state.Status = ""
+			want.Status = core.TokenStatusActive
+		}
+		if mask&4 != 0 {
+			state.LoginType = ""
+			want.LoginType = "login"
+		}
+		state.Normalize()
+		if state.Kind != want.Kind || state.Status != want.Status || state.LoginType != want.LoginType {
+			t.Fatalf("mask=%03b: %+v", mask, state)
+		}
+	}
+}

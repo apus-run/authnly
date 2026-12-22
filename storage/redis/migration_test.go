@@ -107,3 +107,24 @@ func TestLegacyConsumedMarkerIsReadAndCannotResetByRenew(t *testing.T) {
 		t.Fatal("legacy consumption was lost during write")
 	}
 }
+
+func TestLegacyStateDefaultsBeforeConsumedMarker(t *testing.T) {
+	s, mr := newStore(t)
+	const old = `{"token":"key","login_id":"alice"}`
+	for _, marker := range []string{"", "legacy"} {
+		if err := mr.Set("bt:token:key", old); err != nil {
+			t.Fatal(err)
+		}
+		if err := mr.Set("bt:token:key:consumed", marker); err != nil {
+			t.Fatal(err)
+		}
+		state, found, err := s.GetTokenState(t.Context(), "key")
+		want := core.TokenStatusActive
+		if marker != "" {
+			want = core.TokenStatusConsumed
+		}
+		if err != nil || !found || state == nil || state.Kind != core.TokenKindAccess || state.LoginType != "login" || state.Status != want {
+			t.Fatalf("marker=%q: %+v, %v", marker, state, err)
+		}
+	}
+}

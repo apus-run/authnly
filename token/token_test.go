@@ -237,3 +237,18 @@ func TestTokenGeneratorCompatibility(t *testing.T) {
 		t.Fatalf("unsupported style error = %v", err)
 	}
 }
+
+// Captured from v0.1.1 (acf20b1), not minted by the implementation under
+// test. The fixture used the synctest epoch and a 36500-day test lifetime.
+func TestV011ShortKeyJWT(t *testing.T) {
+	const raw = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJkYXRhIjp7InRlbmFudCI6ImFjbWUifSwiaXNzIjoiaHVycnktYXBwIiwic3ViIjoiYWxpY2UiLCJleHAiOjQxMDAyODQ4MDAsIm5iZiI6OTQ2Njg0ODAwLCJpYXQiOjk0NjY4NDgwMCwianRpIjoiYmEwMTkyYTktZTY2Ny00YTkyLWExNmYtYzc1YjJkNWQwYzVkIn0.Tu9dbIwxz9H3Suvo7ZLhyxu2F9zJjz0xLZg0gCfDKZQ"
+	m := NewJwtManager[map[string]string](WithSecretKey("compat-only"))
+	claims, err := m.ParseToken(raw)
+	if err != nil || claims.Subject != "alice" || claims.Issuer != "hurry-app" || claims.Data["tenant"] != "acme" {
+		t.Fatalf("v0.1.1: %+v, %v", claims, err)
+	}
+	other := NewJwtManager[map[string]string](WithSecretKey("other-test-key"))
+	if _, err = other.ParseToken(raw); err == nil {
+		t.Fatal("accepted fixture with wrong key")
+	}
+}
