@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io"
 	"math/big"
-	"strings"
 )
 
 // RandomString generates random string of specified length | 生成指定长度的随机字符串。
@@ -22,25 +21,13 @@ func RandomString(length int) (string, error) {
 		return "", nil
 	}
 
-	// Calculate required byte length (base64 expands by ~33%)
-	byteLen := (length * 3) / 4
-	if byteLen < length {
-		byteLen = length
-	}
-
-	bytes := make([]byte, byteLen)
+	// Each Base64 character needs six random bits. Round up to whole bytes.
+	buf := make([]byte, length-length/4)
 	// rand.Read terminates the process on error. Preserve the caller's error path.
-	if _, err := io.ReadFull(rand.Reader, bytes); err != nil {
+	if _, err := io.ReadFull(rand.Reader, buf); err != nil {
 		return "", fmt.Errorf("random: read entropy: %w", err)
 	}
-
-	encoded := base64.URLEncoding.EncodeToString(bytes)
-	// Remove padding and trim to exact length
-	encoded = strings.TrimRight(encoded, "=")
-	if len(encoded) > length {
-		return encoded[:length], nil
-	}
-	return encoded, nil
+	return base64.RawURLEncoding.EncodeToString(buf)[:length], nil
 }
 
 // RandomNumericString generates random numeric string | 生成随机数字字符串。
