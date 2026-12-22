@@ -128,3 +128,51 @@ func TestLegacyStateDefaultsBeforeConsumedMarker(t *testing.T) {
 		}
 	}
 }
+
+func TestDeviceLogoutOnSharedLegacyIndex(t *testing.T) {
+	for _, revoke := range []bool{false, true} {
+		s, mr := newStore(t)
+		for _, a := range []*core.TokenState{tokenState("x", "c", "a:b"), tokenState("y", "b:c", "a")} {
+			a.Device = "phone"
+			r := refreshState("r"+string(a.Token), a.LoginID, a.LoginType)
+			r.Refresh.AccessToken = a.Token
+			for _, state := range []*core.TokenState{a, r} {
+				raw, err := json.Marshal(state)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := mr.Set("bt:token:"+string(state.Token), string(raw)); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := mr.SAdd("bt:index:a:b:c", string(state.Token)); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		cfg := core.DefaultConfig()
+		cfg.Refresh.RevokeRefreshOnLogout = revoke
+		bus := core.NewEventBus()
+		events := 0
+		bus.Register(core.ListenerFunc(func(_ context.Context, e core.Event) error {
+			if e.Type != core.EventKickOut || e.LoginID != "c" || e.LoginType != "a:b" || e.Metadata["device"] != "phone" {
+				t.Fatalf("unexpected event: %+v", e)
+			}
+			events++
+			return nil
+		}))
+		m := core.NewManager(s, core.WithConfig(cfg), core.WithEventBus(bus))
+		for range 2 {
+			if err := m.LogoutByDevice(t.Context(), "c", "phone", core.WithLogoutLoginType("a:b")); err != nil {
+				t.Fatal(err)
+			}
+			if events != 1 {
+				t.Fatalf("revoke=%v: got %d events", revoke, events)
+			}
+		}
+		for key, want := range map[core.TokenValue]bool{"x": false, "rx": !revoke, "y": true, "ry": true} {
+			if _, found, err := s.GetTokenState(t.Context(), key); err != nil || found != want {
+				t.Fatalf("revoke=%v: %s found=%v, err=%v", revoke, key, found, err)
+			}
+		}
+	}
+}
