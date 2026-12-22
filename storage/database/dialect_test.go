@@ -44,10 +44,9 @@ func TestDialect(t *testing.T) {
 			now := time.Now().UTC()
 			runtime := core.Runtime{Now: func() time.Time { return now }}
 			s := database.NewStore(p, database.WithRuntime(runtime))
-			must(s.Migrate(ctx))
-			must(s.Migrate(ctx))
 			m := core.NewManager(s, core.WithRuntime(runtime))
 			suffix := rand.Text()
+			checkLegacyTokens(t, p, "legacy"+suffix)
 			lower, upper := "alice"+suffix, "Alice"+suffix
 			kept, removed := core.TokenValue("second"+suffix), core.TokenValue("third"+suffix)
 			subject := core.LoginSubject{LoginID: lower, LoginType: "login"}
