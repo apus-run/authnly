@@ -3,6 +3,7 @@ package core_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -86,5 +87,60 @@ func TestAsyncEventBusSnapshotsListenersAtPublish(t *testing.T) {
 	}
 	if err := bus.Close(ctx); err != nil {
 		t.Fatalf("Close failed: %v", err)
+	}
+}
+
+// Expose the point where Publish has taken its listener snapshot and is
+// waiting for queue capacity. No sleeps or private bus fields are needed.
+type publishContext struct {
+	context.Context
+	ready chan struct{}
+}
+
+func (c publishContext) Done() <-chan struct{} {
+	select {
+	case <-c.ready:
+	default:
+		close(c.ready)
+	}
+	return c.Context.Done()
+}
+
+func TestAsyncEventBusFullQueueReentry(t *testing.T) {
+	bus := core.NewAsyncEventBus(core.WithEventQueueSize(1))
+	started := make(chan struct{})
+	ready := make(chan struct{})
+	queued, cancelQueued := context.WithCancel(t.Context())
+	defer cancelQueued()
+	var delivered []string
+	bus.Register(core.ListenerFunc(func(ctx context.Context, e core.Event) error {
+		delivered = append(delivered, e.LoginID)
+		switch e.LoginID {
+		case "first":
+			close(started)
+			<-ready
+			// The queue is full. A cancelled nested send must return, and
+			// registration must not wait for the producer needing this worker.
+			bus.Register(core.ListenerFunc(func(context.Context, core.Event) error { t.Error("late delivery"); return nil }))
+			bus.Publish(queued, core.Event{LoginID: "nested"})
+		case "queued":
+			if !errors.Is(ctx.Err(), context.Canceled) {
+				t.Error("lost queued request context")
+			}
+		}
+		return nil
+	}))
+	bus.Publish(t.Context(), core.Event{LoginID: "first"})
+	<-started
+	bus.Publish(queued, core.Event{LoginID: "queued"})
+	cancelQueued()
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	bus.Publish(publishContext{ctx, ready}, core.Event{LoginID: "third"})
+	if err := bus.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(delivered, []string{"first", "queued", "third"}) {
+		t.Fatalf("delivered %v, publisher error %v", delivered, ctx.Err())
 	}
 }

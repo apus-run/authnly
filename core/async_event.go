@@ -88,8 +88,6 @@ func (b *AsyncEventBus) Publish(ctx context.Context, event Event) {
 		b.mu.RUnlock()
 		return
 	}
-	defer b.mu.RUnlock()
-
 	b.wg.Add(1)
 	job := asyncEventJob{
 		ctx:          ctx,
@@ -97,6 +95,9 @@ func (b *AsyncEventBus) Publish(ctx context.Context, event Event) {
 		listeners:    append([]Listener(nil), b.listeners...),
 		errorHandler: b.errorHandler,
 	}
+	// Close waits for this job. Release the lock before a full queue can
+	// block a worker that needs to register or clear listeners.
+	b.mu.RUnlock()
 	select {
 	case b.queue <- job:
 	case <-ctx.Done():
