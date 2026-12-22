@@ -503,4 +503,21 @@ func TestConsumeNeedsOneUpdatedRow(t *testing.T) {
 	if _, _, err = s.ConsumeTokenState(ctx, n.Token); !errors.Is(err, core.ErrTokenInvalid) {
 		t.Fatalf("missed update returned %v", err)
 	}
+
+	// A competing consumer wins before our UPDATE. The losing caller must
+	// see consumed, never the active snapshot selected at transaction start.
+	if err = p.DB(ctx).Exec("DROP TRIGGER skip_claim").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err = p.DB(ctx).Exec(`CREATE TRIGGER competing_claim BEFORE UPDATE ON token_states
+	BEGIN
+		UPDATE token_states SET status = NEW.status, state_json = NEW.state_json WHERE token = OLD.token;
+		SELECT RAISE(IGNORE);
+	END`).Error; err != nil {
+		t.Fatal(err)
+	}
+	got, found, err := s.ConsumeTokenState(ctx, n.Token)
+	if err != nil || !found || got == nil || !got.IsConsumed() {
+		t.Fatalf("lost claim returned %+v, found=%v, err=%v", got, found, err)
+	}
 }

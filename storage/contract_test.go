@@ -125,10 +125,12 @@ func TestSubjectIsolation(t *testing.T) {
 func TestRefreshKindsStayDistinct(t *testing.T) {
 	stores(t, func(t *testing.T, s core.Store) {
 		m := core.NewManager(s)
-		result, err := m.LoginWithRefresh(ctx, "alice", "same", "same")
-		if err == nil {
-			if _, err = plugins.Authenticate(ctx, m, result.TokenState.Token); err != nil {
-				t.Fatal("login succeeded with unusable access")
+		for _, access := range []core.TokenValue{"same", " same "} {
+			for _, refresh := range []core.TokenValue{"same", " same "} {
+				_, err := m.LoginWithRefresh(ctx, "alice", access, refresh)
+				if !errors.Is(err, core.ErrNextRefreshTokenReuse) || m.IsValid(ctx, "same") {
+					t.Fatalf("alias %q/%q: %v", access, refresh, err)
+				}
 			}
 		}
 	})
