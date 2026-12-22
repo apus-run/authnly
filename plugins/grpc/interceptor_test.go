@@ -2,13 +2,17 @@ package grpc_test
 
 import (
 	"context"
+	"errors"
 	"net"
+	"strings"
 	"testing"
+	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
 
@@ -97,5 +101,84 @@ func TestUnaryServerInterceptorRejectsInvalidToken(t *testing.T) {
 	_, err := client.Check(context.Background(), &healthpb.HealthCheckRequest{})
 	if status.Code(err) != codes.Unauthenticated {
 		t.Fatalf("invalid token code = %v, want Unauthenticated", status.Code(err))
+	}
+}
+
+type authStore struct {
+	core.Store
+	state *core.TokenState
+	err   error
+}
+
+func (s authStore) GetTokenState(context.Context, core.TokenValue) (*core.TokenState, bool, error) {
+	return s.state.Clone(), s.state != nil, s.err
+}
+
+type incomingStream struct {
+	grpc.ServerStream
+	ctx context.Context
+}
+
+func (s incomingStream) Context() context.Context { return s.ctx }
+
+func TestUnaryAndStreamAuthentication(t *testing.T) {
+	ctx := metadata.NewIncomingContext(t.Context(), metadata.Pairs("authorization", "access"))
+	now := time.Now().UTC()
+	for _, tc := range []struct {
+		name   string
+		kind   core.TokenKind
+		expiry *time.Time
+	}{
+		{"valid", core.TokenKindAccess, nil},
+		{"expired", core.TokenKindAccess, &now},
+		{"zero", core.TokenKindAccess, &time.Time{}},
+		{"refresh", core.TokenKindRefresh, nil},
+		{"nonce", core.TokenKindNonce, nil},
+		{"revoked", core.TokenKindAccess, nil},
+		{"store-error", core.TokenKindAccess, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := authStore{Store: memory.NewStore(), state: &core.TokenState{
+				LoginID: "alice", LoginType: "staff", Kind: tc.kind,
+				Status: core.TokenStatusActive, ExpiresAt: tc.expiry,
+			}}
+			if tc.name == "revoked" {
+				store.state.Status = core.TokenStatusRevoked
+			}
+			if tc.name == "store-error" {
+				store.state = nil
+				store.err = errors.New("private database error")
+			}
+			m := core.NewManager(store, core.WithRuntime(core.Runtime{Now: func() time.Time { return now }}))
+			for _, stream := range []bool{false, true} {
+				called := false
+				check := func(ctx context.Context) {
+					called = true
+					auth, ok := core.AuthFromContext(ctx)
+					if !ok || auth.LoginID != "alice" || auth.LoginType != "staff" || auth.Token != "access" || auth.Kind != core.TokenKindAccess {
+						t.Errorf("wrong identity: %+v", auth)
+					}
+				}
+				var err error
+				if stream {
+					err = authngrpc.StreamServerInterceptor(m)(nil, incomingStream{ctx: ctx}, nil, func(_ any, ss grpc.ServerStream) error {
+						check(ss.Context())
+						return nil
+					})
+				} else {
+					_, err = authngrpc.UnaryServerInterceptor(m)(ctx, nil, nil, func(ctx context.Context, _ any) (any, error) {
+						check(ctx)
+						return nil, nil
+					})
+				}
+				want := codes.Unauthenticated
+				if tc.name == "valid" {
+					want = codes.OK
+				}
+				if called != (want == codes.OK) || status.Code(err) != want || strings.Contains(status.Convert(err).Message(), "private") {
+					t.Errorf("stream=%v called=%v err=%v", stream, called, err)
+				}
+			}
+		})
 	}
 }

@@ -274,7 +274,7 @@ conn, _ := grpc.NewClient(target,
 )
 ```
 
-认证通过后，handler 内可用 `core.RequireSubject` / `core.RequireLoginID` 读取主体；失败返回 `codes.Unauthenticated`。
+认证通过后，handler 内可用 `core.RequireSubject` / `core.RequireLoginID` 读取主体。认证失败返回 `codes.Unauthenticated`。一元与流式拦截器都保留公开的令牌错误提示，存储故障统一返回 `not login`，不向客户端发送底层错误详情。
 
 ## 审计事件
 
@@ -288,7 +288,9 @@ bus.Register(audit.New(audit.NewSlogSink(nil)))
 manager := core.NewManager(store, core.WithEventBus(bus))
 ```
 
-登录、登出、刷新、踢下线、nonce 消费、上线/下线事件都会被审计监听器捕获。可注入自定义 `audit.Sink` 做脱敏或对接外部审计系统。
+默认 `SlogSink` 只用 `token_fp` 记录令牌指纹，不输出 `Detail`。登录、登出事件可能带有明文 access，包括刷新期间触发的登录事件。自定义监听器和 Sink 需自行脱敏，避免把凭证写入 device、IP 或其他业务字段。
+
+`AsyncEventBus` 在发布时固定监听器列表。请求取消后，已入队事件仍会携带原上下文投递。队列满时发布会等待空位或上下文取消。单个工作协程在监听器内向同一满队列再次发布可能自锁，请避免这种重入或给嵌套发布设置超时。
 
 ## net/http 中间件
 

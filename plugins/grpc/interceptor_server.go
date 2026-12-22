@@ -78,6 +78,10 @@ func (o options) authenticate(ctx context.Context, m *core.Manager) (context.Con
 	}
 	auth, err := plugins.Authenticate(ctx, m, token)
 	if err != nil {
+		// Only public credential errors may cross the RPC boundary.
+		if err != core.ErrTokenNotFound && err != core.ErrTokenInvalid {
+			err = core.ErrNotLogin
+		}
 		return nil, status.Error(codes.Unauthenticated, err.Error())
 	}
 	return core.WithAuth(ctx, auth), nil
