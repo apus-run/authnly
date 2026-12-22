@@ -310,6 +310,8 @@ func (m *Manager) readTokenState(ctx context.Context, token TokenValue, allowAut
 		if err := m.syncSessionTTL(ctx, state.Subject(), ttl); err != nil {
 			return TokenState{}, err
 		}
+		// A listener can write the same key and invalidate the retained snapshot.
+		next = next.Clone()
 		m.publishTokenEvent(ctx, EventRenewTimeout, next)
 		return *next, nil
 	}

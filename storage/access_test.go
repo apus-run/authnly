@@ -230,3 +230,36 @@ func TestStoreDeadlineCapsManagerClock(t *testing.T) {
 		}
 	})
 }
+
+func TestRenewListenerCanReplaceBorrowedSnapshot(t *testing.T) {
+	for _, auth := range []bool{false, true} {
+		s := &borrowingStore{Store: memory.NewStore()}
+		bus := core.NewEventBus()
+		cfg := core.DefaultConfig()
+		cfg.AutoRenew = true
+		m := core.NewManager(s, core.WithConfig(cfg), core.WithEventBus(bus))
+		login, err := m.Login(ctx, "alice", "a", core.WithMetadata([]byte(`{"n":1}`)))
+		must(t, err)
+		called := false
+		bus.Register(core.ListenerFunc(func(ctx context.Context, e core.Event) error {
+			if e.Type == core.EventRenewTimeout && !called {
+				called = true
+				must(t, m.Renew(ctx, "a", time.Hour))
+			}
+			return nil
+		}))
+		var got []byte
+		if auth {
+			a, err := plugins.Authenticate(ctx, m, "a")
+			must(t, err)
+			got = a.Metadata
+		} else {
+			state, err := m.GetTokenState(ctx, "a")
+			must(t, err)
+			got = state.Metadata
+		}
+		if !called || string(got) != string(login.Metadata) {
+			t.Errorf("auth=%t called=%t metadata=%q", auth, called, got)
+		}
+	}
+}
