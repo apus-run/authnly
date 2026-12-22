@@ -351,7 +351,9 @@ redis.call("DEL",KEYS[2])
 return 1
 `
 const deleteScript = `
-if redis.call("GET",KEYS[1]) ~= ARGV[1] or (redis.call("GET",KEYS[2]) or "") ~= ARGV[2] then return 0 end
+local current = redis.call("GET",KEYS[1])
+if not current then return 1 end
+if current ~= ARGV[1] or (redis.call("GET",KEYS[2]) or "") ~= ARGV[2] then return 0 end
 redis.call("DEL",KEYS[1],KEYS[2])
 redis.call("SREM",KEYS[3],ARGV[3])
 redis.call("SREM",KEYS[4],ARGV[3])

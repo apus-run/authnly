@@ -97,8 +97,7 @@ func (m *Manager) LoginWithRefresh(ctx context.Context, loginID string, accessTo
 
 	refreshState := m.newRefreshState(refreshToken, accessState)
 	if err := m.store.SaveTokenState(ctx, refreshState, m.remainingTTL(m.now(), refreshState)); err != nil {
-		_ = m.store.DeleteTokenState(ctx, accessState.Token) // 回滚 access，Token 已是哈希键
-		return nil, err
+		return nil, m.rollbackAccess(ctx, accessState, err)
 	}
 	m.publish(ctx, Event{
 		Type:      EventRefreshIssued,
@@ -216,12 +215,8 @@ func (m *Manager) Refresh(ctx context.Context, refreshToken, nextAccessToken Tok
 	if len(flowOpts.metadata) > 0 {
 		metadata = cloneRawMessage(flowOpts.metadata)
 	}
-	keepRefresh := TokenValue("")
-	if !m.config.Refresh.RotateRefreshToken {
-		keepRefresh = state.Token
-	}
 	tokenState, err := m.login(ctx, state.LoginID, nextAccessToken, loginOptions{
-		preserveRefresh: keepRefresh,
+		preserveRefresh: state.Token,
 		loginType:       state.LoginType,
 		device:          device,
 		metadata:        metadata,
@@ -249,13 +244,12 @@ func (m *Manager) Refresh(ctx context.Context, refreshToken, nextAccessToken Tok
 		nextRefreshState = state
 	}
 	if m.config.Refresh.RotateRefreshToken {
-		err = m.store.SaveTokenState(ctx, nextRefreshState, m.remainingTTL(now, nextRefreshState))
+		err = m.commitRotation(ctx, state, nextRefreshState)
 	} else {
 		err = m.updateTokenState(ctx, expected, nextRefreshState, m.remainingTTL(now, nextRefreshState))
 	}
 	if err != nil {
-		_ = m.store.DeleteTokenState(ctx, tokenState.Token) // 回滚新 access，Token 已是哈希键
-		return nil, err
+		return nil, m.rollbackAccess(ctx, tokenState, err)
 	}
 	restore = false
 
@@ -274,6 +268,46 @@ func (m *Manager) Refresh(ctx context.Context, refreshToken, nextAccessToken Tok
 		TokenState:   withPlaintextToken(tokenState, nextAccessToken),
 		RefreshState: withPlaintextToken(nextRefreshState, plaintextRefresh),
 	}, nil
+}
+
+// Undo only this issuance. The caller must supply a fresh key for each login.
+func (m *Manager) rollbackAccess(ctx context.Context, issued *TokenState, cause error) error {
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	current, found, err := m.store.GetTokenState(cleanup, issued.Token)
+	if err != nil || !found || current == nil || current.Kind != TokenKindAccess ||
+		current.Subject() != issued.Subject() || !current.CreatedAt.Equal(issued.CreatedAt) {
+		return errors.Join(cause, err)
+	}
+	if m.atomicStore == nil {
+		return errors.Join(cause, m.store.DeleteTokenState(cleanup, issued.Token))
+	}
+	revoked := current.Clone()
+	revoked.MarkRevoked(m.now())
+	return errors.Join(cause, m.updateTokenState(cleanup, current, revoked, m.remainingTTL(m.now(), current)))
+}
+
+// Stage an unusable successor before checking the claim. A successful
+// subject logout either removed the claim already or will see the successor.
+// Only CAS can activate it, so deletion between the two steps wins.
+func (m *Manager) commitRotation(ctx context.Context, claim, next *TokenState) error {
+	ttl := m.remainingTTL(m.now(), next)
+	pending := next.Clone()
+	// JSON stores may compact or escape Metadata. Publish it only on activation.
+	pending.Metadata = nil
+	pending.MarkConsumed(m.now())
+	if err := m.store.SaveTokenState(ctx, pending, ttl); err != nil {
+		return err
+	}
+	current, found, err := m.store.GetTokenState(ctx, claim.Token)
+	if err != nil {
+		return err
+	}
+	if !found || current == nil || !current.IsConsumed() || current.Kind != TokenKindRefresh ||
+		current.Subject() != claim.Subject() || !current.CreatedAt.Equal(claim.CreatedAt) {
+		return ErrRefreshTokenRevoked
+	}
+	return m.updateTokenState(ctx, pending, next, ttl)
 }
 
 func (m *Manager) validateNextAccessToken(state *TokenState, nextAccessToken, nextRefreshToken TokenValue) error {

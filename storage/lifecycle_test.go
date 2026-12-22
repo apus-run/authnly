@@ -1,0 +1,204 @@
+package storage_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/apus-run/authnly/core"
+)
+
+// Pause a refresh after its claim while a different manager completes logout.
+type claimHook struct {
+	core.Store
+	core.AtomicStore
+	after func()
+}
+
+func (s claimHook) ConsumeTokenStateOfKind(c context.Context, token core.TokenValue, kind core.TokenKind) (*core.TokenState, bool, error) {
+	st, ok, err := s.AtomicStore.ConsumeTokenStateOfKind(c, token, kind)
+	if ok && err == nil {
+		s.after()
+	}
+	return st, ok, err
+}
+
+func (s claimHook) ConsumeTokenState(c context.Context, token core.TokenValue) (*core.TokenState, bool, error) {
+	return s.ConsumeTokenStateOfKind(c, token, core.TokenKindRefresh)
+}
+
+func TestLogoutAndRefresh(t *testing.T) {
+	for _, rotate := range []bool{false, true} {
+		for _, revoke := range []bool{true, false} {
+			for _, legacy := range []bool{false, true} {
+				t.Run(fmt.Sprintf("rotate=%t/revoke=%t/legacy=%t", rotate, revoke, legacy), func(t *testing.T) {
+					stores(t, func(t *testing.T, s core.Store) {
+						cfg := core.DefaultConfig()
+						cfg.Refresh.RotateRefreshToken = rotate
+						cfg.Refresh.RevokeRefreshOnLogout = revoke
+						base := core.NewManager(s, core.WithConfig(cfg))
+						_, err := base.LoginWithRefresh(ctx, "alice", "a", "r")
+						must(t, err)
+						_, err = base.Login(ctx, "alice", "staff", core.WithLoginType("staff"))
+						must(t, err)
+						var wrapped core.Store = claimHook{s, s.(core.AtomicStore), func() { must(t, base.LogoutByLoginID(ctx, "alice")) }}
+						if legacy {
+							wrapped = legacyWrapper{wrapped}
+						}
+						m := core.NewManager(wrapped, core.WithConfig(cfg))
+						_, err = m.Refresh(ctx, "r", "new", core.WithNextRefreshToken("next"))
+						if !base.IsValid(ctx, "staff") || base.IsValid(ctx, "a") {
+							t.Fatal("incorrect subject scope")
+						}
+						if revoke {
+							if err == nil || base.IsValid(ctx, "new") || base.IsValid(ctx, "next") || base.IsValid(ctx, "r") {
+								t.Fatal("refresh survived logout")
+							}
+						} else {
+							must(t, err)
+							if !base.IsValid(ctx, "new") || base.IsValid(ctx, "next") != rotate || base.IsValid(ctx, "r") == rotate {
+								t.Fatal("independent refresh revoked")
+							}
+						}
+					})
+				})
+			}
+		}
+	}
+}
+
+// All logins finish their pre-write work before any credential is visible.
+type loginBarrier struct {
+	core.Store
+	core.AtomicStore
+	ready chan struct{}
+	start chan struct{}
+}
+
+func (s loginBarrier) SaveTokenState(c context.Context, st *core.TokenState, ttl time.Duration) error {
+	s.ready <- struct{}{}
+	<-s.start
+	return s.Store.SaveTokenState(c, st, ttl)
+}
+
+func TestSingleSessionConcurrentLogins(t *testing.T) {
+	stores(t, func(t *testing.T, s core.Store) {
+		cfg := core.DefaultConfig()
+		cfg.Concurrent = false
+		now := time.Now().UTC()
+		clock := core.Runtime{Now: func() time.Time { return now }}
+		m := core.NewManager(s, core.WithConfig(cfg), core.WithRuntime(clock))
+		_, err := m.Login(ctx, "alice", "staff", core.WithLoginType("staff"))
+		must(t, err)
+		const count = 8
+		barrier := loginBarrier{s, s.(core.AtomicStore), make(chan struct{}, count), make(chan struct{})}
+		var wg sync.WaitGroup
+		for i := range count {
+			wg.Go(func() {
+				other := core.NewManager(barrier, core.WithConfig(cfg), core.WithRuntime(clock))
+				if _, err := other.Login(ctx, "alice", core.TokenValue(fmt.Sprintf("a%d", i))); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+		timeout := time.After(5 * time.Second)
+		for range count {
+			select {
+			case <-barrier.ready:
+			case <-timeout:
+				close(barrier.start)
+				wg.Wait()
+				t.Fatal("login did not reach save")
+			}
+		}
+		close(barrier.start)
+		wg.Wait()
+		valid := 0
+		for i := range count {
+			if m.IsValid(ctx, core.TokenValue(fmt.Sprintf("a%d", i))) {
+				valid++
+			}
+		}
+		if valid != 1 || !m.IsValid(ctx, "staff") {
+			t.Fatalf("got %d valid logins or changed unrelated subject", valid)
+		}
+		_, err = m.Login(ctx, "alice", "last")
+		must(t, err)
+		states, err := m.ListTokenStates(ctx, "alice")
+		must(t, err)
+		if len(states) != 1 || !m.IsValid(ctx, "last") {
+			t.Fatal("later login did not replace the winner on a frozen clock")
+		}
+	})
+}
+
+func TestRotationPreservesMetadata(t *testing.T) {
+	stores(t, func(t *testing.T, s core.Store) {
+		m := core.NewManager(s)
+		_, err := m.LoginWithRefresh(ctx, "alice", "a", "r")
+		must(t, err)
+		_, err = m.Refresh(ctx, "r", "a2", core.WithNextRefreshToken("r2"), core.WithRefreshMetadata([]byte(`{ "n": "<" }`)))
+		must(t, err)
+		next, err := m.GetTokenState(ctx, "r2")
+		must(t, err)
+		var metadata map[string]string
+		must(t, json.Unmarshal(next.Metadata, &metadata))
+		if metadata["n"] != "<" || m.IsValid(ctx, "r") || !m.IsValid(ctx, "a2") {
+			t.Fatal("incorrect rotation")
+		}
+	})
+}
+
+func TestDeviceLogoutAndSharedSessionTTL(t *testing.T) {
+	for _, revoke := range []bool{true, false} {
+		t.Run(fmt.Sprintf("revoke=%t", revoke), func(t *testing.T) {
+			now := time.Now().UTC().Truncate(time.Second)
+			clock := core.Runtime{Now: func() time.Time { return now }}
+			storesWithClock(t, clock, func(t *testing.T, s core.Store, advance func(time.Duration)) {
+				cfg := core.DefaultConfig()
+				cfg.Refresh.RevokeRefreshOnLogout = revoke
+				m := core.NewManager(s, core.WithConfig(cfg), core.WithRuntime(clock))
+				for _, d := range []core.TokenValue{"phone", "desktop", "tablet"} {
+					_, err := m.LoginWithRefresh(ctx, "alice", d, d+"-r", core.WithDevice(string(d)))
+					must(t, err)
+				}
+				must(t, m.LogoutByDevice(ctx, "alice", "phone"))
+				if m.IsValid(ctx, "phone") || m.IsValid(ctx, "phone-r") == revoke || !m.IsValid(ctx, "desktop-r") {
+					t.Fatal("wrong device or refresh scope")
+				}
+				must(t, m.Renew(ctx, "tablet", time.Minute))
+				now = now.Add(time.Minute)
+				advance(time.Minute)
+				if _, err := m.GetSession(ctx, "alice"); !errors.Is(err, core.ErrSessionNotFound) {
+					t.Fatalf("shared session after shorter renewal: %v", err)
+				}
+				must(t, m.LogoutByDevice(ctx, "alice", "tablet"))
+				if m.IsValid(ctx, "tablet") || !m.IsValid(ctx, "tablet-r") || !m.IsValid(ctx, "desktop") {
+					t.Fatal("expired access must not imply device-wide refresh lookup")
+				}
+			})
+		})
+	}
+}
+
+func TestRotationFailureConsumesClaim(t *testing.T) {
+	stores(t, func(t *testing.T, s core.Store) {
+		m := core.NewManager(s)
+		_, err := m.LoginWithRefresh(ctx, "alice", "a", "r")
+		must(t, err)
+		fail := errors.New("delete failed")
+		w := &refreshDeleteFailure{s, s.(core.AtomicStore), func() error { return fail }}
+		_, err = core.NewManager(w).Refresh(ctx, "r", "b", core.WithNextRefreshToken("r2"))
+		if !errors.Is(err, fail) {
+			t.Fatal(err)
+		}
+		_, err = m.Refresh(ctx, "r", "c", core.WithNextRefreshToken("r3"))
+		if !errors.Is(err, core.ErrRefreshTokenRevoked) || !m.IsValid(ctx, "a") || m.IsValid(ctx, "b") {
+			t.Fatalf("failed rotation reused the claim or changed access: %v", err)
+		}
+	})
+}

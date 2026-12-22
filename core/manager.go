@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"reflect"
 	"strings"
 	"time"
 
@@ -83,18 +84,22 @@ func (m *Manager) login(ctx context.Context, loginID string, token TokenValue, l
 		return nil, err
 	}
 
+	created := now
 	if !m.config.Concurrent {
-		if err := m.store.DeleteTokenStates(ctx, subject, TokenKindAccess); err != nil {
+		// Order a replacement after all observed logins even on a frozen clock.
+		// Expiry still uses wall time. Never delete a winner before inserting.
+		prior, err := m.store.FindTokenStates(ctx, subject, TokenKindAccess)
+		if err != nil {
 			return nil, err
+		}
+		for _, old := range prior {
+			if !created.After(old.CreatedAt) {
+				created = old.CreatedAt.Add(time.Nanosecond)
+			}
 		}
 		if err := m.revokeRefreshExcept(ctx, subject, loginOpts.preserveRefresh); err != nil {
 			return nil, err
 		}
-		m.publish(ctx, Event{
-			Type:      EventReplaced,
-			LoginID:   subject.LoginID,
-			LoginType: subject.LoginType,
-		})
 	}
 
 	var expiresAt *time.Time
@@ -108,7 +113,7 @@ func (m *Manager) login(ctx context.Context, loginID string, token TokenValue, l
 		LoginID:      subject.LoginID,
 		LoginType:    subject.LoginType,
 		Device:       loginOpts.device,
-		CreatedAt:    now,
+		CreatedAt:    created,
 		LastActiveAt: now,
 		ExpiresAt:    expiresAt,
 		Status:       TokenStatusActive,
@@ -117,7 +122,12 @@ func (m *Manager) login(ctx context.Context, loginID string, token TokenValue, l
 	if err := m.store.SaveTokenState(ctx, state, ttl); err != nil {
 		return nil, err
 	}
-
+	if !m.config.Concurrent {
+		if err := m.reconcileAccess(ctx, subject); err != nil {
+			return nil, m.rollbackAccess(ctx, state, err)
+		}
+		m.publish(ctx, Event{Type: EventReplaced, LoginID: subject.LoginID, LoginType: subject.LoginType})
+	}
 	m.publish(ctx, Event{
 		Type:      EventLogin,
 		LoginID:   subject.LoginID,
@@ -126,6 +136,29 @@ func (m *Manager) login(ctx context.Context, loginID string, token TokenValue, l
 	})
 
 	return state.Clone(), nil
+}
+
+// With distinct fresh keys only a greater login can displace a smaller one.
+// The last writer sees all surviving keys. Concurrent ties use the stored key.
+func (m *Manager) reconcileAccess(ctx context.Context, subject LoginSubject) error {
+	states, err := m.store.FindTokenStates(ctx, subject, TokenKindAccess)
+	if err != nil || len(states) < 2 {
+		return err
+	}
+	winner := states[0]
+	for _, s := range states[1:] {
+		if s.CreatedAt.After(winner.CreatedAt) || s.CreatedAt.Equal(winner.CreatedAt) && s.Token > winner.Token {
+			winner = s
+		}
+	}
+	for _, s := range states {
+		if s.Token != winner.Token {
+			if err := m.store.DeleteTokenState(ctx, s.Token); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func (m *Manager) GetTokenState(ctx context.Context, token TokenValue) (*TokenState, error) {
@@ -299,10 +332,11 @@ func (m *Manager) LogoutByLoginID(ctx context.Context, loginID string, opts ...L
 	option.Apply(&logoutOpts, opts...)
 
 	subject := LoginSubject{LoginID: loginID, LoginType: logoutOpts.loginType}.Normalize()
-	if err := m.store.DeleteTokenStates(ctx, subject, TokenKindAccess); err != nil {
+	// Stop new refresh commits before deleting the access tokens they issued.
+	if err := m.revokeRefreshForSubject(ctx, subject); err != nil {
 		return err
 	}
-	if err := m.revokeRefreshForSubject(ctx, subject); err != nil {
+	if err := m.store.DeleteTokenStates(ctx, subject, TokenKindAccess); err != nil {
 		return err
 	}
 	if logoutOpts.deleteSession {
@@ -340,7 +374,21 @@ func (m *Manager) revokeRefreshForAccessToken(ctx context.Context, state *TokenS
 
 // revokeRefreshForSubject 删除某登录主体下的全部 refresh token 状态。
 func (m *Manager) revokeRefreshForSubject(ctx context.Context, subject LoginSubject) error {
-	return m.revokeRefreshExcept(ctx, subject, "")
+	if !m.config.Refresh.RevokeRefreshOnLogout {
+		return nil
+	}
+	// A store may enumerate keys before deleting them. A concurrent rotation
+	// can publish its successor between enumeration and removal of the claim.
+	for range 32 {
+		if err := m.store.DeleteTokenStates(ctx, subject, TokenKindRefresh); err != nil {
+			return err
+		}
+		remaining, err := m.store.FindTokenStates(ctx, subject, TokenKindRefresh)
+		if err != nil || len(remaining) == 0 {
+			return err
+		}
+	}
+	return ErrTokenInvalid
 }
 
 func (m *Manager) revokeRefreshExcept(ctx context.Context, subject LoginSubject, keep TokenValue) error {
@@ -508,8 +556,14 @@ func (m *Manager) tryUpdateTokenState(ctx context.Context, expected, next *Token
 	if m.atomicStore != nil {
 		return m.atomicStore.CompareAndSwapTokenState(ctx, expected, next, ttl)
 	}
-	// Preserve compatibility with existing third-party stores. They must opt into
-	// AtomicStore to provide atomic read-modify-write guarantees.
+	// Legacy stores can detect a previously revoked claim. Only AtomicStore
+	// closes the race between this read and the following write.
+	if expected.Kind == TokenKindRefresh && expected.IsConsumed() {
+		current, found, err := m.store.GetTokenState(ctx, expected.Token)
+		if err != nil || !found || !reflect.DeepEqual(current, expected) {
+			return false, err
+		}
+	}
 	err := m.store.SaveTokenState(ctx, next, ttl)
 	return err == nil, err
 }
