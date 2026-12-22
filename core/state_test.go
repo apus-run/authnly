@@ -21,24 +21,27 @@ func TestStateExpirationBoundary(t *testing.T) {
 }
 
 func TestStateEffectiveExpiresAtUsesEarliestDeadline(t *testing.T) {
-	now := time.Date(2026, 6, 20, 8, 0, 0, 0, time.UTC)
-	expiresAt := now.Add(30 * time.Minute)
-	state := core.TokenState{ExpiresAt: &expiresAt}
-
-	got := state.EffectiveExpiresAt(now, time.Hour)
-	if got == nil || !got.Equal(expiresAt) {
-		t.Fatalf("EffectiveExpiresAt should use explicit earlier expires_at, got %v", got)
+	now := time.Date(2026, 6, 20, 8, 0, 0, 0, time.FixedZone("CST", 8*3600))
+	explicit := now.Add(30 * time.Minute)
+	state := core.TokenState{ExpiresAt: &explicit}
+	for ttl, want := range map[time.Duration]time.Time{
+		-1:               explicit,
+		0:                explicit,
+		10 * time.Minute: now.Add(10 * time.Minute),
+		30 * time.Minute: explicit,
+		time.Hour:        explicit,
+	} {
+		got := state.EffectiveExpiresAt(now, ttl)
+		if got == nil || got == state.ExpiresAt || got.Location() != time.UTC || !got.Equal(want) {
+			t.Errorf("ttl=%v: got %v, want detached UTC deadline %v", ttl, got, want.UTC())
+		}
 	}
-
-	got = state.EffectiveExpiresAt(now, 10*time.Minute)
-	want := now.Add(10 * time.Minute)
-	if got == nil || !got.Equal(want) {
-		t.Fatalf("EffectiveExpiresAt should use earlier ttl deadline, got %v want %v", got, want)
+	empty := core.TokenState{}
+	if empty.EffectiveExpiresAt(now, 0) != nil {
+		t.Fatal("unexpected deadline")
 	}
-
-	withoutDeadline := core.TokenState{}
-	if got := withoutDeadline.EffectiveExpiresAt(now, 0); got != nil {
-		t.Fatalf("EffectiveExpiresAt without ttl or expires_at = %v, want nil", got)
+	if got := empty.EffectiveExpiresAt(now, time.Hour); got == nil || !got.Equal(now.Add(time.Hour)) {
+		t.Fatalf("TTL only: %v", got)
 	}
 }
 

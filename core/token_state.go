@@ -114,7 +114,12 @@ func (s *TokenState) Normalize() {
 }
 
 func (s TokenState) IsExpired(now time.Time) bool {
-	return lifetimeOf(s.ExpiresAt).IsExpired(now)
+	return expiredAt(s.ExpiresAt, now)
+}
+
+// Pass only the deadline so the value-receiver method can inline.
+func expiredAt(deadline *time.Time, now time.Time) bool {
+	return deadline != nil && !now.UTC().Before(deadline.UTC())
 }
 
 func (s TokenState) IsRevoked() bool {
@@ -172,7 +177,13 @@ func (s *TokenState) MarkOffline(now time.Time) {
 }
 
 func (s TokenState) EffectiveExpiresAt(now time.Time, ttl time.Duration) *time.Time {
-	return lifetimeOf(s.ExpiresAt).EffectiveExpiresAt(now, ttl)
+	if ttl > 0 {
+		deadline := now.Add(ttl)
+		if !s.IsExpired(deadline) {
+			return utcTimePtr(deadline)
+		}
+	}
+	return cloneTimePtrUTC(s.ExpiresAt)
 }
 
 func (s *TokenState) Clone() *TokenState {
@@ -186,4 +197,16 @@ func (s *TokenState) Clone() *TokenState {
 	clone.Nonce = s.Nonce.Clone()
 	clone.Online = s.Online.Clone()
 	return &clone
+}
+
+func utcTimePtr(t time.Time) *time.Time {
+	utc := t.UTC()
+	return &utc
+}
+
+func cloneTimePtrUTC(t *time.Time) *time.Time {
+	if t == nil {
+		return nil
+	}
+	return utcTimePtr(*t)
 }
