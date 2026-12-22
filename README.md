@@ -178,7 +178,16 @@ _ = refreshed
 
 使用内置 Store 或完整转发 `core.AtomicStore` 的包装器，才能在并发更新时有条件地提交或释放占用。只转发 `core.Store` 的实现仍可串行使用，跨客户端并发时需自行串行化刷新与撤销。
 
-`Concurrent=false` 时，同一主体的并发登录结束后只保留一个有效 access。重叠请求可能在返回时已被替换。若时钟相同或回退，后续登录的 `CreatedAt` 按已观察到的最大值递增 1 ns，到期时间仍按实际时钟计算。登录先准备共享 Session，后续签发失败可能留下 Session 或改变其 TTL。
+### 单会话替换
+
+`Concurrent=false` 时，同一主体使用不同新键登录，按 `CreatedAt` 和存储键选出胜者。正常完成的登录在无故障、无过期、无其他写入时恰好留下一个有效 access。开启 `RevokeRefreshOnLogout` 时仅保留胜者的关联 refresh，关闭时旧 refresh 仍能换取 access。重叠请求可能返回已经被替换的凭证。
+
+- 内置 Store 保留纳秒精度。时钟相同或回退时，创建时间按已观察到的最大值递增 1 ns，到期仍按实际时钟计算。第三方 Store 若截断时间，同一刻度内的顺序由存储键决定，后一次登录不保证胜出。
+- 单会话普通登录也会暂存 access。暂存期间不参与清退。若进程中断或直接通过 Store 消费 access，残留的 `consumed` 记录与在途签发无法区分，需按主体撤销残留关联。
+- 新凭证激活前登录写入失败，旧 access 和 refresh 都保留。共享 Session 可能已经创建或续期。激活后先撤销落选的 refresh，再删除落选的 access。清退失败会尝试撤销本次签发，已撤销或删除的记录不恢复。
+- 首次登录不发 `EventReplaced`。一次清退中至少一项有效 access 的删除返回成功才发一次，成功登录再发 `EventLogin`。并发清退可能重复通知。
+
+显式按主体撤销 refresh 不受联动开关影响。它和开启联动的全部登出最多清理并复查 32 轮，仍有剩余时返回 `ErrTokenInvalid`。
 
 ## Nonce 防重放
 
@@ -229,6 +238,12 @@ _ = states
 ```
 
 按设备登出仅从未过期的 access 查找关联 refresh。access 已过期时，仍可用 `RevokeRefreshToken` 撤销指定 refresh。多个 access 共享同一个 Session，最后一次同步的 TTL 生效，可能早于其他 access 到期。
+
+## 令牌期限与条件更新
+
+内置 Store 在写入副本时把显式 `ExpiresAt` 与 Store 时钟加正 TTL 中较早的期限保存到 `ExpiresAt`，两者都没有才是永久。仅调整 TTL 时，如果实际截止时间提前，旧快照就会失效。直接使用 Store 时，用回读的快照做 CAS，若要延长有效期需同时更新新状态的显式期限。Manager 与 Store 应使用同一时钟。
+
+这项保证覆盖升级后通过 Store 写入的期限。旧数据未记录在 JSON 中的物理期限、外部直接更改数据库过期列或 Redis 键 TTL，以及快照完全相同的重签，不能仅靠字段比较识别。
 
 ## Redis 存储范围
 
@@ -297,6 +312,8 @@ manager := core.NewManager(store, core.WithEventBus(bus))
 默认 `SlogSink` 只用 `token_fp` 记录令牌指纹，不输出 `Detail`。登录、登出事件可能带有明文 access，包括刷新期间触发的登录事件。自定义监听器和 Sink 需自行脱敏，避免把凭证写入 device、IP 或其他业务字段。
 
 `AsyncEventBus` 在发布时固定监听器列表。请求取消后，已入队事件仍会携带原上下文投递。队列满时发布会等待空位或上下文取消。单个工作协程在监听器内向同一满队列再次发布可能自锁，请避免这种重入或给嵌套发布设置超时。
+
+发布前已取消的请求直接跳过。入队与取消同时就绪时可能入队。`Flush` 等待下一次空闲，包括正在等队列空位的发布者，持续发布可能延长等待。空闲时即使上下文已取消也返回成功。取消等待不撤回已接收的事件。`Close` 先拒绝新发布，再等待并关闭队列，取消后可重试。回调内不要无限期等待同一总线的 `Flush` 或 `Close`。
 
 ## net/http 中间件
 

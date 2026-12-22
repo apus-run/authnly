@@ -1,0 +1,337 @@
+A=527d069 P=fc81b21 B=f4b4c43
+BenchmarkAuthenticateValidAccess, B harness, GOFLAGS=-race=false GOWORK=off GOMAXPROCS=1 -benchmem -benchtime=1s -count=1
+go version go1.27.5 darwin/arm64
+round 1 A
+goos: darwin
+goarch: arm64
+pkg: github.com/apus-run/authnly/plugins
+cpu: Apple M4 Pro
+BenchmarkAuthenticateValidAccess 	 2861924	       417.6 ns/op	     896 B/op	       9 allocs/op
+PASS
+ok  	github.com/apus-run/authnly/plugins	1.553s
+round 1 P
+goos: darwin
+goarch: arm64
+pkg: github.com/apus-run/authnly/plugins
+cpu: Apple M4 Pro
+BenchmarkAuthenticateValidAccess 	 3179067	       370.3 ns/op	     664 B/op	       7 allocs/op
+PASS
+ok  	github.com/apus-run/authnly/plugins	1.617s
+round 1 B
+goos: darwin
+goarch: arm64
+pkg: github.com/apus-run/authnly/plugins
+cpu: Apple M4 Pro
+BenchmarkAuthenticateValidAccess 	 3103188	       377.5 ns/op	     664 B/op	       7 allocs/op
+PASS
+ok  	github.com/apus-run/authnly/plugins	1.604s
+round 2 B
+goos: darwin
+goarch: arm64
+pkg: github.com/apus-run/authnly/plugins
+cpu: Apple M4 Pro
+BenchmarkAuthenticateValidAccess 	 3205017	       371.7 ns/op	     664 B/op	       7 allocs/op
+PASS
+ok  	github.com/apus-run/authnly/plugins	1.571s
+round 2 P
+goos: darwin
+goarch: arm64
+pkg: github.com/apus-run/authnly/plugins
+cpu: Apple M4 Pro
+BenchmarkAuthenticateValidAccess 	 3139092	       371.0 ns/op	     664 B/op	       7 allocs/op
+PASS
+ok  	github.com/apus-run/authnly/plugins	1.541s
+round 2 A
+goos: darwin
+goarch: arm64
+pkg: github.com/apus-run/authnly/plugins
+cpu: Apple M4 Pro
+BenchmarkAuthenticateValidAccess 	 2760715	       424.8 ns/op	     896 B/op	       9 allocs/op
+PASS
+ok  	github.com/apus-run/authnly/plugins	1.477s
+round 3 A
+goos: darwin
+goarch: arm64
+pkg: github.com/apus-run/authnly/plugins
+cpu: Apple M4 Pro
+BenchmarkAuthenticateValidAccess 	 2776807	       423.5 ns/op	     896 B/op	       9 allocs/op
+PASS
+ok  	github.com/apus-run/authnly/plugins	1.482s
+round 3 P
+goos: darwin
+goarch: arm64
+pkg: github.com/apus-run/authnly/plugins
+cpu: Apple M4 Pro
+BenchmarkAuthenticateValidAccess 	 3157725	       370.0 ns/op	     664 B/op	       7 allocs/op
+PASS
+ok  	github.com/apus-run/authnly/plugins	1.546s
+round 3 B
+goos: darwin
+goarch: arm64
+pkg: github.com/apus-run/authnly/plugins
+cpu: Apple M4 Pro
+BenchmarkAuthenticateValidAccess 	 3147963	       370.9 ns/op	     664 B/op	       7 allocs/op
+PASS
+ok  	github.com/apus-run/authnly/plugins	1.544s
+round 4 B
+goos: darwin
+goarch: arm64
+pkg: github.com/apus-run/authnly/plugins
+cpu: Apple M4 Pro
+BenchmarkAuthenticateValidAccess 	 3148518	       372.3 ns/op	     664 B/op	       7 allocs/op
+PASS
+ok  	github.com/apus-run/authnly/plugins	1.554s
+round 4 P
+goos: darwin
+goarch: arm64
+pkg: github.com/apus-run/authnly/plugins
+cpu: Apple M4 Pro
+BenchmarkAuthenticateValidAccess 	 3180514	       375.2 ns/op	     664 B/op	       7 allocs/op
+PASS
+ok  	github.com/apus-run/authnly/plugins	1.557s
+round 4 A
+goos: darwin
+goarch: arm64
+pkg: github.com/apus-run/authnly/plugins
+cpu: Apple M4 Pro
+BenchmarkAuthenticateValidAccess 	 2812390	       419.7 ns/op	     896 B/op	       9 allocs/op
+PASS
+ok  	github.com/apus-run/authnly/plugins	1.488s
+round 5 A
+goos: darwin
+goarch: arm64
+pkg: github.com/apus-run/authnly/plugins
+cpu: Apple M4 Pro
+BenchmarkAuthenticateValidAccess 	 2779942	       420.7 ns/op	     896 B/op	       9 allocs/op
+PASS
+ok  	github.com/apus-run/authnly/plugins	1.484s
+round 5 P
+goos: darwin
+goarch: arm64
+pkg: github.com/apus-run/authnly/plugins
+cpu: Apple M4 Pro
+BenchmarkAuthenticateValidAccess 	 3194187	       365.5 ns/op	     664 B/op	       7 allocs/op
+PASS
+ok  	github.com/apus-run/authnly/plugins	1.541s
+round 5 B
+goos: darwin
+goarch: arm64
+pkg: github.com/apus-run/authnly/plugins
+cpu: Apple M4 Pro
+BenchmarkAuthenticateValidAccess 	 3145801	       372.4 ns/op	     664 B/op	       7 allocs/op
+PASS
+ok  	github.com/apus-run/authnly/plugins	1.549s
+round 6 B
+goos: darwin
+goarch: arm64
+pkg: github.com/apus-run/authnly/plugins
+cpu: Apple M4 Pro
+BenchmarkAuthenticateValidAccess 	 3221730	       367.9 ns/op	     664 B/op	       7 allocs/op
+PASS
+ok  	github.com/apus-run/authnly/plugins	1.555s
+round 6 P
+goos: darwin
+goarch: arm64
+pkg: github.com/apus-run/authnly/plugins
+cpu: Apple M4 Pro
+BenchmarkAuthenticateValidAccess 	 3188320	       371.3 ns/op	     664 B/op	       7 allocs/op
+PASS
+ok  	github.com/apus-run/authnly/plugins	1.550s
+round 6 A
+goos: darwin
+goarch: arm64
+pkg: github.com/apus-run/authnly/plugins
+cpu: Apple M4 Pro
+BenchmarkAuthenticateValidAccess 	 2813431	       419.1 ns/op	     896 B/op	       9 allocs/op
+PASS
+ok  	github.com/apus-run/authnly/plugins	1.486s
+round 7 A
+goos: darwin
+goarch: arm64
+pkg: github.com/apus-run/authnly/plugins
+cpu: Apple M4 Pro
+BenchmarkAuthenticateValidAccess 	 2766728	       425.6 ns/op	     896 B/op	       9 allocs/op
+PASS
+ok  	github.com/apus-run/authnly/plugins	1.491s
+round 7 P
+goos: darwin
+goarch: arm64
+pkg: github.com/apus-run/authnly/plugins
+cpu: Apple M4 Pro
+BenchmarkAuthenticateValidAccess 	 3170439	       369.5 ns/op	     664 B/op	       7 allocs/op
+PASS
+ok  	github.com/apus-run/authnly/plugins	1.542s
+round 7 B
+goos: darwin
+goarch: arm64
+pkg: github.com/apus-run/authnly/plugins
+cpu: Apple M4 Pro
+BenchmarkAuthenticateValidAccess 	 3169200	       372.0 ns/op	     664 B/op	       7 allocs/op
+PASS
+ok  	github.com/apus-run/authnly/plugins	1.554s
+round 8 B
+goos: darwin
+goarch: arm64
+pkg: github.com/apus-run/authnly/plugins
+cpu: Apple M4 Pro
+BenchmarkAuthenticateValidAccess 	 3181690	       370.4 ns/op	     664 B/op	       7 allocs/op
+PASS
+ok  	github.com/apus-run/authnly/plugins	1.547s
+round 8 P
+goos: darwin
+goarch: arm64
+pkg: github.com/apus-run/authnly/plugins
+cpu: Apple M4 Pro
+BenchmarkAuthenticateValidAccess 	 3187599	       368.9 ns/op	     664 B/op	       7 allocs/op
+PASS
+ok  	github.com/apus-run/authnly/plugins	1.559s
+round 8 A
+goos: darwin
+goarch: arm64
+pkg: github.com/apus-run/authnly/plugins
+cpu: Apple M4 Pro
+BenchmarkAuthenticateValidAccess 	 2692731	       432.2 ns/op	     896 B/op	       9 allocs/op
+PASS
+ok  	github.com/apus-run/authnly/plugins	1.488s
+round 9 A
+goos: darwin
+goarch: arm64
+pkg: github.com/apus-run/authnly/plugins
+cpu: Apple M4 Pro
+BenchmarkAuthenticateValidAccess 	 2815462	       441.1 ns/op	     896 B/op	       9 allocs/op
+PASS
+ok  	github.com/apus-run/authnly/plugins	1.555s
+round 9 P
+goos: darwin
+goarch: arm64
+pkg: github.com/apus-run/authnly/plugins
+cpu: Apple M4 Pro
+BenchmarkAuthenticateValidAccess 	 3153424	       372.8 ns/op	     664 B/op	       7 allocs/op
+PASS
+ok  	github.com/apus-run/authnly/plugins	1.546s
+round 9 B
+goos: darwin
+goarch: arm64
+pkg: github.com/apus-run/authnly/plugins
+cpu: Apple M4 Pro
+BenchmarkAuthenticateValidAccess 	 3120662	       387.0 ns/op	     664 B/op	       7 allocs/op
+PASS
+ok  	github.com/apus-run/authnly/plugins	1.576s
+round 10 B
+goos: darwin
+goarch: arm64
+pkg: github.com/apus-run/authnly/plugins
+cpu: Apple M4 Pro
+BenchmarkAuthenticateValidAccess 	 3108687	       376.5 ns/op	     664 B/op	       7 allocs/op
+PASS
+ok  	github.com/apus-run/authnly/plugins	1.561s
+round 10 P
+goos: darwin
+goarch: arm64
+pkg: github.com/apus-run/authnly/plugins
+cpu: Apple M4 Pro
+BenchmarkAuthenticateValidAccess 	 3135019	       376.4 ns/op	     664 B/op	       7 allocs/op
+PASS
+ok  	github.com/apus-run/authnly/plugins	1.557s
+round 10 A
+goos: darwin
+goarch: arm64
+pkg: github.com/apus-run/authnly/plugins
+cpu: Apple M4 Pro
+BenchmarkAuthenticateValidAccess 	 2760438	       432.7 ns/op	     896 B/op	       9 allocs/op
+PASS
+ok  	github.com/apus-run/authnly/plugins	1.508s
+BenchmarkModes smoke GOMAXPROCS=4 GOFLAGS=-race=false GOWORK=off -benchmem -benchtime=1s -count=1
+modes P
+goos: darwin
+goarch: arm64
+cpu: Apple M4 Pro
+BenchmarkModes/auto-4         	 1126106	      1064 ns/op	    1472 B/op	      17 allocs/op
+BenchmarkModes/parallel-4     	 5366802	       229.8 ns/op	     664 B/op	       7 allocs/op
+BenchmarkModes/many-4         	 3854958	       306.2 ns/op	     664 B/op	       7 allocs/op
+BenchmarkModes/miniredis-4    	   40178	     28959 ns/op	    2338 B/op	      39 allocs/op
+BenchmarkModes/sqlite-4       	   56318	     20612 ns/op	    8291 B/op	     132 allocs/op
+PASS
+ok  	command-line-arguments	6.778s
+modes B
+goos: darwin
+goarch: arm64
+cpu: Apple M4 Pro
+BenchmarkModes/auto-4         	 1000000	      1100 ns/op	    1456 B/op	      16 allocs/op
+BenchmarkModes/parallel-4     	 5641850	       222.9 ns/op	     664 B/op	       7 allocs/op
+BenchmarkModes/many-4         	 3872982	       307.7 ns/op	     664 B/op	       7 allocs/op
+BenchmarkModes/miniredis-4    	   41365	     28026 ns/op	    2339 B/op	      39 allocs/op
+BenchmarkModes/sqlite-4       	   57165	     20399 ns/op	    8288 B/op	     132 allocs/op
+PASS
+ok  	command-line-arguments	6.711s
+
+fc81b21 | go test -race -count=1 -run TestAsyncEventBusConcurrentFlush ./core | excerpt
+WARNING: DATA RACE
+panic: sync: WaitGroup is reused before previous Wait has returned
+
+fc81b21 | storage regression tests, isolated copy | excerpt
+--- FAIL: TestStoreDeadlineCapsManagerClock (0.01s)
+    --- FAIL: TestStoreDeadlineCapsManagerClock/memory (0.00s)
+    --- FAIL: TestStoreDeadlineCapsManagerClock/redis (0.00s)
+    --- FAIL: TestStoreDeadlineCapsManagerClock/database (0.00s)
+--- FAIL: TestCASRejectsTTLOnlyChange (0.01s)
+    --- FAIL: TestCASRejectsTTLOnlyChange/0s (0.00s)
+        --- FAIL: TestCASRejectsTTLOnlyChange/0s/memory (0.00s)
+        --- FAIL: TestCASRejectsTTLOnlyChange/0s/redis (0.00s)
+        --- FAIL: TestCASRejectsTTLOnlyChange/0s/database (0.00s)
+    --- FAIL: TestCASRejectsTTLOnlyChange/1h0m0s (0.00s)
+        --- FAIL: TestCASRejectsTTLOnlyChange/1h0m0s/memory (0.00s)
+        --- FAIL: TestCASRejectsTTLOnlyChange/1h0m0s/redis (0.00s)
+        --- FAIL: TestCASRejectsTTLOnlyChange/1h0m0s/database (0.00s)
+--- FAIL: TestSubjectRevocationRescan (0.17s)
+    --- FAIL: TestSubjectRevocationRescan/logout=false/rotations=1 (0.01s)
+        --- FAIL: TestSubjectRevocationRescan/logout=false/rotations=1/memory (0.00s)
+        --- FAIL: TestSubjectRevocationRescan/logout=false/rotations=1/redis (0.00s)
+        --- FAIL: TestSubjectRevocationRescan/logout=false/rotations=1/database (0.01s)
+    --- FAIL: TestSubjectRevocationRescan/logout=false/rotations=32 (0.01s)
+        --- FAIL: TestSubjectRevocationRescan/logout=false/rotations=32/memory (0.00s)
+        --- FAIL: TestSubjectRevocationRescan/logout=false/rotations=32/redis (0.00s)
+        --- FAIL: TestSubjectRevocationRescan/logout=false/rotations=32/database (0.01s)
+--- FAIL: TestSingleSessionLateRefresh (0.03s)
+    --- FAIL: TestSingleSessionLateRefresh/linked=true (0.01s)
+        --- FAIL: TestSingleSessionLateRefresh/linked=true/memory (0.00s)
+        --- FAIL: TestSingleSessionLateRefresh/linked=true/redis (0.00s)
+        --- FAIL: TestSingleSessionLateRefresh/linked=true/database (0.01s)
+--- FAIL: TestSingleSessionFailedReplacement (0.02s)
+    --- FAIL: TestSingleSessionFailedReplacement/memory (0.00s)
+    --- FAIL: TestSingleSessionFailedReplacement/redis (0.01s)
+    --- FAIL: TestSingleSessionFailedReplacement/database (0.01s)
+
+f4b4c43 | targeted race tests, -shuffle=on -count=5
+ok  	github.com/apus-run/authnly/storage	9.227s
+ok  	github.com/apus-run/authnly/core	1.474s
+
+f4b4c43 | isolated paired login probe, frozen clock, 8 pairs, -race -count=10
+ok  	github.com/apus-run/authnly/storage	2.654s
+
+f4b4c43 | integration TestDialect | excerpt
+16.16 (Debian 16.16-1.pgdg13+1)
+11.4.14-MariaDB-ubu2404	utf8mb4_uca1400_ai_ci
+--- PASS: TestDialect (0.54s)
+    --- PASS: TestDialect/AUTHNLY_TEST_POSTGRES (0.32s)
+    --- PASS: TestDialect/AUTHNLY_TEST_MARIADB (0.22s)
+ok  	github.com/apus-run/authnly/storage/database	2.023s
+
+f4b4c43 | Redis 7 isolated TTL probe
+Redis server v=7.4.12 sha=00000000:0 malloc=jemalloc-5.3.0 bits=64 build=6d565d4e3893fa59
+    real_test.go:22: pttl 59.998s
+--- PASS: TestRealRedis (0.01s)
+
+f4b4c43 | compactStore truncating writes to milliseconds | frozen clock boundary
+    boundary_test.go:17: a,r,b,s: true true false false
+
+f4b4c43 | root, gRPC, workspace | excerpt
+root
+all modules verified
+total:									(statements)			70.0%
+0 issues.
+grpc
+all modules verified
+total:									(statements)		71.2%
+0 issues.
+ok  	github.com/apus-run/authnly/plugins/grpc	1.460s
