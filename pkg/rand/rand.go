@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"fmt"
+	"io"
 	"math/big"
 	"strings"
 )
@@ -28,7 +29,8 @@ func RandomString(length int) (string, error) {
 	}
 
 	bytes := make([]byte, byteLen)
-	if _, err := rand.Read(bytes); err != nil {
+	// rand.Read terminates the process on error. Preserve the caller's error path.
+	if _, err := io.ReadFull(rand.Reader, bytes); err != nil {
 		return "", fmt.Errorf("random: read entropy: %w", err)
 	}
 

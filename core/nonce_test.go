@@ -2,13 +2,40 @@ package core_test
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
+	"io"
+	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/apus-run/authnly/core"
 	"github.com/apus-run/authnly/storage/memory"
 )
+
+func TestGenerateNonceEntropy(t *testing.T) {
+	// Keep this test serial. Only the test temporarily replaces the process reader.
+	original := rand.Reader
+	t.Cleanup(func() { rand.Reader = original })
+	for length := 1; length <= core.DefaultNonceLength+1; length++ {
+		rand.Reader = strings.NewReader(strings.Repeat("\xfb\xff\xff", length))
+		m := core.NewManager(memory.NewStore(), core.WithNonceConfig(core.NonceConfig{Length: length}))
+		nonce, err := m.GenerateNonce(t.Context())
+		if err != nil || string(nonce) != strings.Repeat("-___", length)[:length] {
+			t.Fatalf("length %d: unexpected base64url nonce, err=%v", length, err)
+		}
+	}
+
+	failure := errors.New("entropy unavailable")
+	rand.Reader = io.MultiReader(strings.NewReader("short"), iotest.ErrReader(failure))
+
+	store := &recordingStore{Store: memory.NewStore()}
+	nonce, err := core.NewManager(store).GenerateNonce(t.Context())
+	if !errors.Is(err, failure) || nonce != "" || len(store.persisted) != 0 {
+		t.Fatalf("nonce length=%d, writes=%d, err=%v", len(nonce), len(store.persisted), err)
+	}
+}
 
 func TestNonceGenerateConsumeAndReplay(t *testing.T) {
 	store := memory.NewStore()
