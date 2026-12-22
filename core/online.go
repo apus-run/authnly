@@ -94,26 +94,15 @@ func (m *Manager) LogoutByDevice(ctx context.Context, loginID string, device str
 
 // MarkOnline 在 access token 的状态上记录上线投影。
 func (m *Manager) MarkOnline(ctx context.Context, token TokenValue, info OnlineInfo) error {
-	ctx = normalizeContext(ctx)
-	state, err := m.getTokenState(ctx, token, false)
-	if err != nil {
-		return err
-	}
-	if state.Kind != TokenKindAccess {
-		return ErrUnsupportedKind
-	}
-	expected := state.Clone()
-	now := m.now()
-	state.MarkOnline(now, info)
-	if err := m.updateTokenState(ctx, expected, state, m.remainingTTL(now, state)); err != nil {
-		return err
-	}
-	m.publishTokenEvent(ctx, EventOnline, state)
-	return nil
+	return m.setOnline(ctx, token, &info)
 }
 
 // MarkOffline 在 access token 的状态上记录下线投影。
 func (m *Manager) MarkOffline(ctx context.Context, token TokenValue) error {
+	return m.setOnline(ctx, token, nil)
+}
+
+func (m *Manager) setOnline(ctx context.Context, token TokenValue, info *OnlineInfo) error {
 	ctx = normalizeContext(ctx)
 	state, err := m.getTokenState(ctx, token, false)
 	if err != nil {
@@ -124,11 +113,17 @@ func (m *Manager) MarkOffline(ctx context.Context, token TokenValue) error {
 	}
 	expected := state.Clone()
 	now := m.now()
-	state.MarkOffline(now)
+	event := EventOffline
+	if info == nil {
+		state.MarkOffline(now)
+	} else {
+		state.MarkOnline(now, *info)
+		event = EventOnline
+	}
 	if err := m.updateTokenState(ctx, expected, state, m.remainingTTL(now, state)); err != nil {
 		return err
 	}
-	m.publishTokenEvent(ctx, EventOffline, state)
+	m.publishTokenEvent(ctx, event, state)
 	return nil
 }
 
