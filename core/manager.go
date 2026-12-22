@@ -320,7 +320,7 @@ func (m *Manager) readTokenState(ctx context.Context, token TokenValue, allowAut
 }
 
 func (m *Manager) IsValid(ctx context.Context, token TokenValue) bool {
-	_, err := m.GetTokenState(ctx, token)
+	_, err := m.readTokenState(ctx, token, true)
 	return err == nil
 }
 

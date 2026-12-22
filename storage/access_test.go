@@ -206,6 +206,9 @@ func TestFailedRenewDoesNotMutateBorrowedState(t *testing.T) {
 	if _, err := plugins.Authenticate(ctx, m, "a"); !errors.Is(err, s.fail) {
 		t.Fatalf("auth: %v", err)
 	}
+	if m.IsValid(ctx, "a") {
+		t.Fatal("IsValid ignored auto-renewal failure")
+	}
 	if !s.state.LastActiveAt.Equal(login.LastActiveAt) || !s.state.ExpiresAt.Equal(*login.ExpiresAt) || s.state.Kind != "" || s.state.Status != "" || s.state.LoginType != "" {
 		t.Error("failed renewal mutated borrowed state")
 	}
