@@ -1,6 +1,6 @@
 # Authnly 鉴权提速与代码精简
 
-> 2026-12-22 · 基线 `527d069` · 验收版本 `2481de0` · 根模块与 `plugins/grpc` · [执行清单](./authnly-simplification-issues.md) · [审核与复算](./authnly-p0-p2-review.md)
+> 2026-12-22 · 基线 `527d069` · 生产版本 `2481de0` · [P1 #13–#15](./authnly-p1-evidence.md) · 根模块与 `plugins/grpc` · [执行清单](./authnly-simplification-issues.md) · [审核与复算](./authnly-p0-p2-review.md)
 
 R1–R7、续期回调重入和 nonce 生成已通过限定场景复验。100× 和两种减半指标均未达标。历史修复清单和不变量证明仍有缺口。下列门槛不变，实测数字统一收录在审核报告。
 
@@ -34,7 +34,7 @@ Session 读、写或 Ensure 失败时，保留原错误、旧登录和已经完�
 
 同一规范化主体，开启 `RevokeRefreshOnLogout`，无新登录或外部重签。全部登出成功且刷新结束后，旧链及其派生 access、refresh 均不可用，其他主体不受影响。轮换、非轮换和关闭联动分别验证。关闭联动时旧 refresh 可以继续使用。
 
-[联动登出](../storage/lifecycle_test.go)先清 refresh 再清 access。显式撤销 refresh 与联动登出最多清理并复查 32 轮，耗尽仍有剩余则返回 `ErrTokenInvalid`，不发完成事件。显式撤销只处理 refresh。跨键操作没有整段事务保证。
+[联动登出](../storage/lifecycle_test.go)先清 refresh 再清 access。显式撤销 refresh 与联动登出最多清理并复查 32 轮，耗尽仍有剩余则返回 `ErrTokenInvalid`，不发完成事件。显式撤销只处理 refresh。跨键操作没有整段事务保证。[#13、#14](./authnly-p1-evidence.md) 给出固定交错、单次联动登出、`Concurrent=true` 且无过期的模型的保持性推导和单次明确拒写时的补偿终态。过期与分步扫描交错、写入结果不明和补偿再失败仍未决。
 
 ### C4　单会话并发登录
 
@@ -65,7 +65,7 @@ Session 读、写或 Ensure 失败时，保留原错误、旧登录和已经完�
 
 ## 4. 历史修复如何转成性质
 
-审查基线可达的 15 个提交、回归测试及可取得的缺陷记录，按根因去重。迁入提交 `e50ae88` 之前的 better-token 历史在本地不可见。缺口未补齐时仅报告可核实范围，分母为零时不报覆盖率。
+审查基线可达的 15 个提交、迁入前 better-token 本地可达的 14 个提交、回归测试及可取得的缺陷记录，按根因去重。[迁入前后对照](./authnly-p1-evidence.md)列出来源、实验和合并依据。缺口未补齐时仅报告可核实范围，分母为零时不报覆盖率。
 
 - **确认缺陷**保留来源、生成规则、性质、最小反例及测试名。要求旧版失败、修复版通过。旧版无法运行时可仅撤销对应修复，注明替代证据。
 - **兼容性用例与待核实线索**分别记录。例如 `81e4c48` 新增了已撤销 Header 不回退到 Cookie 的测试，新增测试本身不能证明旧版存在该缺陷。

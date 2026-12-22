@@ -160,8 +160,21 @@ func TestAuthenticationKind(t *testing.T) {
 	}
 }
 func TestQueryIsOptIn(t *testing.T) {
-	if _, ok := (plugins.TokenLookup{}).Resolve(plugins.Getters{Query: func(string) string { return "secret" }}); ok {
-		t.Fatal("query accepted by default")
+	for name, want := range map[string]string{"": core.DefaultTokenName, "custom": "custom"} {
+		lookup := plugins.TokenLookup{TokenName: name}
+		getters := plugins.Getters{Query: func(key string) string {
+			if key != want {
+				t.Fatalf("query key=%q, want %q", key, want)
+			}
+			return " secret "
+		}}
+		if _, ok := lookup.Resolve(getters); ok {
+			t.Fatalf("query %q accepted by default", want)
+		}
+		lookup.Order = []plugins.Source{plugins.SourceQuery}
+		if token, ok := lookup.Resolve(getters); !ok || token != "secret" {
+			t.Fatalf("explicit query %q not honored", want)
+		}
 	}
 }
 func TestDefaultOrderCompatibility(t *testing.T) {
@@ -343,13 +356,17 @@ func TestUpdatesCannotUndoLogout(t *testing.T) {
 func TestNonceWrongKindLeavesAccessUsable(t *testing.T) {
 	stores(t, func(t *testing.T, s core.Store) {
 		m := core.NewManager(s)
-		_, err := m.Login(ctx, "alice", "access")
+		_, err := m.LoginWithRefresh(ctx, "alice", "access", "refresh")
 		must(t, err)
-		if _, err = m.ConsumeNonce(ctx, "access"); !errors.Is(err, core.ErrUnsupportedKind) {
-			t.Fatalf("wrong error: %v", err)
+		for _, key := range []core.TokenValue{"access", "refresh"} {
+			if _, err = m.ConsumeNonce(ctx, key); !errors.Is(err, core.ErrUnsupportedKind) {
+				t.Fatalf("wrong error for %s: %v", key, err)
+			}
 		}
-		_, err = plugins.Authenticate(ctx, m, "access")
+		checkAccess(t, m, "access", true)
+		_, err = m.Refresh(ctx, "refresh", "next", core.WithNextRefreshToken("rotated"))
 		must(t, err)
+		checkAccess(t, m, "next", true)
 	})
 }
 func TestConsumedStateVisibleEverywhere(t *testing.T) {
