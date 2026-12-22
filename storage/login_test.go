@@ -193,3 +193,193 @@ func TestRenewWithOmittedDefaults(t *testing.T) {
 		t.Fatal("CAS conflict masked failed renewal")
 	}
 }
+
+// Run another login between the access write and the refresh write, or
+// reject the new access before any replacement should have taken effect.
+type loginWriteHook struct {
+	core.Store
+	core.AtomicStore
+	before func(core.TokenKind) error
+}
+
+func (s loginWriteHook) SaveTokenState(c context.Context, st *core.TokenState, ttl time.Duration) error {
+	if err := s.before(st.Kind); err != nil {
+		return err
+	}
+	return s.Store.SaveTokenState(c, st, ttl)
+}
+
+func TestSingleSessionLateRefresh(t *testing.T) {
+	for _, linked := range []bool{true, false} {
+		t.Run(fmt.Sprint("linked=", linked), func(t *testing.T) {
+			stores(t, func(t *testing.T, s core.Store) {
+				cfg := core.DefaultConfig()
+				cfg.Concurrent = false
+				cfg.Refresh.RevokeRefreshOnLogout = linked
+				m := core.NewManager(s, core.WithConfig(cfg))
+				w := loginWriteHook{s, s.(core.AtomicStore), func(kind core.TokenKind) error {
+					if kind == core.TokenKindRefresh {
+						_, err := m.LoginWithRefresh(ctx, "alice", "b", "s")
+						return err
+					}
+					return nil
+				}}
+				_, err := core.NewManager(w, core.WithConfig(cfg)).LoginWithRefresh(ctx, "alice", "a", "r")
+				must(t, err)
+				if m.IsValid(ctx, "a") || !m.IsValid(ctx, "b") || !m.IsValid(ctx, "s") {
+					t.Fatal("wrong winning pair")
+				}
+				_, err = m.Refresh(ctx, "r", "late", core.WithNextRefreshToken("later"))
+				if linked {
+					if err == nil || m.IsValid(ctx, "r") || m.IsValid(ctx, "late") || !m.IsValid(ctx, "b") {
+						t.Fatal("late refresh displaced the winner")
+					}
+				} else {
+					must(t, err)
+				}
+			})
+		})
+	}
+}
+
+func TestSingleSessionFailedReplacement(t *testing.T) {
+	stores(t, func(t *testing.T, s core.Store) {
+		cfg := core.DefaultConfig()
+		cfg.Concurrent = false
+		injected := errors.New("write refused")
+		fail := true
+		w := loginWriteHook{s, s.(core.AtomicStore), func(kind core.TokenKind) error {
+			if fail && kind == core.TokenKindAccess {
+				return injected
+			}
+			return nil
+		}}
+		bus := core.NewEventBus()
+		var events []core.EventType
+		bus.Register(core.ListenerFunc(func(_ context.Context, e core.Event) error {
+			events = append(events, e.Type)
+			return nil
+		}))
+		m := core.NewManager(w, core.WithConfig(cfg), core.WithEventBus(bus))
+		_, err := core.NewManager(s, core.WithConfig(cfg), core.WithEventBus(bus)).LoginWithRefresh(ctx, "alice", "a", "r")
+		must(t, err)
+		if len(events) != 2 || events[0] != core.EventLogin || events[1] != core.EventRefreshIssued {
+			t.Errorf("first login: %v", events)
+		}
+		events = nil
+		_, err = m.Login(ctx, "alice", "b")
+		if !errors.Is(err, injected) || len(events) != 0 || !m.IsValid(ctx, "a") || !m.IsValid(ctx, "r") || m.IsValid(ctx, "b") {
+			t.Errorf("failed write changed the old pair or emitted events: %v %v", err, events)
+		}
+		// Cancellation after revoking R cannot undo that step. Both new
+		// credentials must be rolled back despite the canceled context.
+		request, cancel := context.WithCancel(ctx)
+		defer cancel()
+		refuse := &refreshDeleteFailure{s, s.(core.AtomicStore), func() error { cancel(); return request.Err() }}
+		_, err = core.NewManager(refuse, core.WithConfig(cfg), core.WithEventBus(bus)).LoginWithRefresh(request, "alice", "d", "t")
+		if !errors.Is(err, context.Canceled) || len(events) != 0 || !m.IsValid(ctx, "a") || m.IsValid(ctx, "r") || m.IsValid(ctx, "d") || m.IsValid(ctx, "t") {
+			t.Fatalf("cleanup cancellation: %v %v", err, events)
+		}
+		fail = false
+		_, err = m.Login(ctx, "alice", "c")
+		must(t, err)
+		if len(events) != 2 || events[0] != core.EventReplaced || events[1] != core.EventLogin || m.IsValid(ctx, "a") || m.IsValid(ctx, "r") || !m.IsValid(ctx, "c") {
+			t.Fatalf("replacement: %v", events)
+		}
+	})
+}
+
+func TestSingleSessionRoundedRollback(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Millisecond).Add(42)
+	clock := core.Runtime{Now: func() time.Time { return now }}
+	s := compactStore{Store: memory.NewStore(memory.WithRuntime(clock)), truncate: true}
+	cfg := core.DefaultConfig()
+	cfg.Concurrent = false
+	base := core.NewManager(s, core.WithConfig(cfg), core.WithRuntime(clock))
+	_, err := base.LoginWithRefresh(ctx, "alice", "a", "r")
+	must(t, err)
+	now = now.Add(time.Second)
+	fail := errors.New("cannot remove refresh")
+	w := &refreshDeleteFailure{s, s, func() error { return fail }}
+	_, err = core.NewManager(w, core.WithConfig(cfg), core.WithRuntime(clock)).Login(ctx, "alice", "b")
+	if !errors.Is(err, fail) || !base.IsValid(ctx, "a") || base.IsValid(ctx, "b") {
+		t.Fatalf("failed login left a second access: %v", err)
+	}
+}
+
+// A competing non-rotating refresh may rebind the key after enumeration.
+type afterListing struct {
+	core.Store
+	core.AtomicStore
+	after func()
+}
+
+func (s afterListing) FindTokenStates(c context.Context, subject core.LoginSubject, kinds ...core.TokenKind) ([]*core.TokenState, error) {
+	states, err := s.Store.FindTokenStates(c, subject, kinds...)
+	if core.MatchKind(core.TokenKindRefresh, kinds...) {
+		s.after()
+	}
+	return states, err
+}
+
+func TestSingleSessionReboundRefresh(t *testing.T) {
+	stores(t, func(t *testing.T, s core.Store) {
+		cfg := core.DefaultConfig()
+		cfg.Concurrent = false
+		cfg.Refresh.RotateRefreshToken = false
+		base := core.NewManager(s, core.WithConfig(cfg))
+		_, err := base.LoginWithRefresh(ctx, "alice", "a", "r")
+		must(t, err)
+		w := afterListing{s, s.(core.AtomicStore), func() {
+			_, err := base.Refresh(ctx, "r", "c")
+			must(t, err)
+		}}
+		_, err = core.NewManager(w, core.WithConfig(cfg)).Login(ctx, "alice", "b")
+		if err != nil && !errors.Is(err, core.ErrTokenInvalid) {
+			t.Fatal(err)
+		}
+		if !base.IsValid(ctx, "c") || !base.IsValid(ctx, "r") || base.IsValid(ctx, "b") {
+			t.Fatal("stale deletion removed the winning refresh")
+		}
+	})
+}
+
+type failSecondDelete struct {
+	core.Store
+	core.AtomicStore
+	calls int
+}
+
+func (s *failSecondDelete) DeleteTokenState(c context.Context, key core.TokenValue) error {
+	s.calls++
+	if s.calls == 2 {
+		return context.Canceled
+	}
+	return s.Store.DeleteTokenState(c, key)
+}
+
+func TestSingleSessionPartialReplacement(t *testing.T) {
+	stores(t, func(t *testing.T, s core.Store) {
+		base := core.NewManager(s)
+		for _, v := range []core.TokenValue{"old1", "old2"} {
+			_, err := base.Login(ctx, "alice", v)
+			must(t, err)
+		}
+		cfg := core.DefaultConfig()
+		cfg.Concurrent = false
+		bus := core.NewEventBus()
+		var events []core.EventType
+		bus.Register(core.ListenerFunc(func(_ context.Context, e core.Event) error {
+			events = append(events, e.Type)
+			return nil
+		}))
+		m := core.NewManager(&failSecondDelete{Store: s, AtomicStore: s.(core.AtomicStore)}, core.WithConfig(cfg), core.WithEventBus(bus))
+		_, err := m.Login(ctx, "alice", "new")
+		if !errors.Is(err, context.Canceled) || len(events) != 1 || events[0] != core.EventReplaced {
+			t.Fatalf("partial replacement: %v %v", err, events)
+		}
+		if base.IsValid(ctx, "new") || base.IsValid(ctx, "old1") == base.IsValid(ctx, "old2") {
+			t.Fatal("expected one original login to survive")
+		}
+	})
+}

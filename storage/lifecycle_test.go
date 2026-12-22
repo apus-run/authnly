@@ -168,17 +168,20 @@ func TestReissueBeforeAccessActivation(t *testing.T) {
 	}
 }
 
-// Pause the earlier login after reading prior access, before removing refresh.
+// Pause the earlier login after reading prior access, before saving its own.
 type replacementBarrier struct {
 	core.Store
 	core.AtomicStore
 	ready, resume chan struct{}
 }
 
-func (s replacementBarrier) DeleteTokenStates(c context.Context, subject core.LoginSubject, kinds ...core.TokenKind) error {
-	close(s.ready)
-	<-s.resume
-	return s.Store.DeleteTokenStates(c, subject, kinds...)
+func (s replacementBarrier) FindTokenStates(c context.Context, subject core.LoginSubject, kinds ...core.TokenKind) ([]*core.TokenState, error) {
+	states, err := s.Store.FindTokenStates(c, subject, kinds...)
+	if len(kinds) == 1 && kinds[0] == core.TokenKindAccess {
+		close(s.ready)
+		<-s.resume
+	}
+	return states, err
 }
 
 func TestSingleSessionPendingPairCannotDisplaceLogin(t *testing.T) {
@@ -203,6 +206,9 @@ func TestSingleSessionPendingPairCannotDisplaceLogin(t *testing.T) {
 		wrapped := &updateHook{Store: s, AtomicStore: s.(core.AtomicStore), beforeUpdate: func() {
 			resume()
 			must(t, <-done)
+			// Replacement now preserves pending pairs. Force the same lost
+			// refresh write with an explicit revocation before its CAS.
+			must(t, core.NewManager(s).RevokeRefreshByLoginID(ctx, "alice"))
 		}}
 		m := core.NewManager(wrapped, core.WithConfig(cfg))
 		_, err := m.LoginWithRefresh(ctx, "alice", "pair", "refresh")
@@ -342,4 +348,74 @@ func TestRotationFailureConsumesClaim(t *testing.T) {
 			t.Fatalf("failed rotation reused the claim or changed access: %v", err)
 		}
 	})
+}
+
+// Simulate a store that enumerates keys before deleting them. A rotation
+// between those operations creates a successor outside the deletion set.
+type rotationDuringDelete struct {
+	core.Store
+	core.AtomicStore
+	rotate func()
+}
+
+func (s rotationDuringDelete) DeleteTokenStates(c context.Context, subject core.LoginSubject, kinds ...core.TokenKind) error {
+	if len(kinds) != 1 || kinds[0] != core.TokenKindRefresh {
+		return s.Store.DeleteTokenStates(c, subject, kinds...)
+	}
+	states, err := s.FindTokenStates(c, subject, kinds...)
+	if err != nil {
+		return err
+	}
+	s.rotate()
+	for _, st := range states {
+		if err := s.DeleteTokenState(c, st.Token); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func TestSubjectRevocationRescan(t *testing.T) {
+	for _, logout := range []bool{false, true} {
+		for _, rotations := range []int{1, 32} {
+			t.Run(fmt.Sprintf("logout=%t/rotations=%d", logout, rotations), func(t *testing.T) {
+				stores(t, func(t *testing.T, s core.Store) {
+					cfg := core.DefaultConfig()
+					cfg.Refresh.RevokeRefreshOnLogout = logout
+					base := core.NewManager(s, core.WithConfig(cfg))
+					a, r := core.TokenValue("a"), core.TokenValue("r")
+					_, err := base.LoginWithRefresh(ctx, "alice", a, r)
+					must(t, err)
+					scans := 0
+					w := rotationDuringDelete{s, s.(core.AtomicStore), func() {
+						scans++
+						if scans > rotations {
+							return
+						}
+						old := r
+						a = core.TokenValue(fmt.Sprint("a", scans))
+						r = core.TokenValue(fmt.Sprint("r", scans))
+						_, err := base.Refresh(ctx, old, a, core.WithNextRefreshToken(r))
+						must(t, err)
+					}}
+					m := core.NewManager(w, core.WithConfig(cfg))
+					if logout {
+						err = m.LogoutByLoginID(ctx, "alice")
+					} else {
+						err = m.RevokeRefreshByLoginID(ctx, "alice")
+					}
+					if rotations == 32 {
+						if !errors.Is(err, core.ErrTokenInvalid) || scans != 32 || !base.IsValid(ctx, a) {
+							t.Fatalf("exhausted after %d scans: %v", scans, err)
+						}
+						return
+					}
+					must(t, err)
+					if scans != 2 || base.IsValid(ctx, r) || base.IsValid(ctx, a) == logout {
+						t.Fatal("successor escaped revocation or wrong access scope")
+					}
+				})
+			})
+		}
+	}
 }

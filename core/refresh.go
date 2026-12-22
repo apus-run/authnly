@@ -218,10 +218,10 @@ func (m *Manager) Refresh(ctx context.Context, refreshToken, nextAccessToken Tok
 		metadata = cloneRawMessage(flowOpts.metadata)
 	}
 	tokenState, err := m.prepareLogin(ctx, state.LoginID, nextAccessToken, loginOptions{
-		preserveRefresh: state.Token,
-		loginType:       state.LoginType,
-		device:          device,
-		metadata:        metadata,
+		fromRefresh: true,
+		loginType:   state.LoginType,
+		device:      device,
+		metadata:    metadata,
 	})
 	if err != nil {
 		return nil, err
@@ -457,7 +457,7 @@ func (m *Manager) RevokeRefreshByLoginID(ctx context.Context, loginID string, op
 	logoutOpts := logoutOptions{loginType: DefaultLoginType}
 	option.Apply(&logoutOpts, opts...)
 	subject := LoginSubject{LoginID: loginID, LoginType: logoutOpts.loginType}.Normalize()
-	if err := m.store.DeleteTokenStates(ctx, subject, TokenKindRefresh); err != nil {
+	if err := m.revokeRefreshForSubject(ctx, subject); err != nil {
 		return err
 	}
 	m.publish(ctx, Event{
