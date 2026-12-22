@@ -125,9 +125,13 @@ func TestAutoRenewDoesNotFollowReassignedKey(t *testing.T) {
 type borrowingStore struct {
 	core.Store
 	state *core.TokenState
+	fail  error
 }
 
 func (s *borrowingStore) SaveTokenState(_ context.Context, state *core.TokenState, _ time.Duration) error {
+	if s.fail != nil {
+		return s.fail
+	}
 	s.state = state
 	return nil
 }
@@ -172,5 +176,31 @@ func TestBorrowedTokenIsolation(t *testing.T) {
 		if _, err := m.GetTokenState(ctx, " \t "); !errors.Is(err, core.ErrEmptyToken) {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestFailedRenewDoesNotMutateBorrowedState(t *testing.T) {
+	now := time.Now().UTC()
+	clock := core.WithRuntime(core.Runtime{Now: func() time.Time { return now }})
+	cfg := core.DefaultConfig()
+	cfg.Timeout = time.Minute
+	cfg.ActiveTimeout = time.Hour
+	cfg.AutoRenew = true
+	s := &borrowingStore{Store: memory.NewStore()}
+	m := core.NewManager(s, clock, core.WithConfig(cfg))
+	login, err := m.Login(ctx, "alice", "a")
+	must(t, err)
+	s.state.Kind, s.state.Status, s.state.LoginType = "", "", ""
+	s.fail = errors.New("write failed")
+	now = now.Add(time.Second)
+	if _, err := plugins.Authenticate(ctx, m, "a"); !errors.Is(err, s.fail) {
+		t.Fatalf("auth: %v", err)
+	}
+	if !s.state.LastActiveAt.Equal(login.LastActiveAt) || !s.state.ExpiresAt.Equal(*login.ExpiresAt) || s.state.Kind != "" || s.state.Status != "" || s.state.LoginType != "" {
+		t.Error("failed renewal mutated borrowed state")
+	}
+	now = login.ExpiresAt.Add(time.Minute)
+	if _, err := plugins.Authenticate(ctx, core.NewManager(s, clock), "a"); !errors.Is(err, core.ErrTokenNotFound) {
+		t.Fatalf("auth after initial expiry: %v", err)
 	}
 }

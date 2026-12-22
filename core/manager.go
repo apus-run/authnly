@@ -176,13 +176,15 @@ func (m *Manager) getTokenState(ctx context.Context, token TokenValue, allowAuto
 		return nil, ErrEmptyToken
 	}
 
-	state, ok, err := m.store.GetTokenState(ctx, key)
+	stored, ok, err := m.store.GetTokenState(ctx, key)
 	if err != nil {
 		return nil, err
 	}
-	if !ok || state == nil {
+	if !ok || stored == nil {
 		return nil, ErrTokenNotFound
 	}
+	// A Store may lend the raw snapshot. Only mutate our own copy.
+	state := stored.Clone()
 	state.Normalize()
 
 	if state.Status != TokenStatusActive {
@@ -196,14 +198,13 @@ func (m *Manager) getTokenState(ctx context.Context, token TokenValue, allowAuto
 	}
 
 	if allowAutoRenew && m.config.AutoRenew && state.Kind == TokenKindAccess {
-		expected := state.Clone()
 		state.Touch(now)
 		if m.config.ActiveTimeout > 0 {
 			expiresAt := now.Add(m.config.ActiveTimeout).UTC()
 			state.ExpiresAt = &expiresAt
 		}
 		ttl := m.remainingTTL(now, state)
-		updated, err := m.tryUpdateTokenState(ctx, expected, state, ttl)
+		updated, err := m.tryUpdateTokenState(ctx, stored, state, ttl)
 		if err != nil {
 			return nil, err
 		}
@@ -217,7 +218,7 @@ func (m *Manager) getTokenState(ctx context.Context, token TokenValue, allowAuto
 			if err != nil {
 				return nil, err
 			}
-			if current.Kind != TokenKindAccess || current.Subject() != expected.Subject() || !current.CreatedAt.Equal(expected.CreatedAt) {
+			if current.Kind != TokenKindAccess || current.Subject() != state.Subject() || !current.CreatedAt.Equal(state.CreatedAt) {
 				return nil, ErrTokenInvalid
 			}
 			return current, nil
@@ -231,9 +232,11 @@ func (m *Manager) getTokenState(ctx context.Context, token TokenValue, allowAuto
 			LoginType: state.LoginType,
 			Token:     state.Token,
 		})
+		// Save may retain the submitted pointer. Detach the public result.
+		return state.Clone(), nil
 	}
 
-	return state.Clone(), nil
+	return state, nil
 }
 
 func (m *Manager) IsValid(ctx context.Context, token TokenValue) bool {
@@ -546,7 +549,14 @@ func (m *Manager) updateTokenState(ctx context.Context, expected, next *TokenSta
 
 func (m *Manager) tryUpdateTokenState(ctx context.Context, expected, next *TokenState, ttl time.Duration) (bool, error) {
 	if m.atomicStore != nil {
-		return m.atomicStore.CompareAndSwapTokenState(ctx, expected, next, ttl)
+		updated, err := m.atomicStore.CompareAndSwapTokenState(ctx, expected, next, ttl)
+		if err != nil || updated || (expected.Kind != "" && expected.Status != "" && expected.LoginType != "") {
+			return updated, err
+		}
+		// A wrapper may omit defaults on Get but forward CAS to an expanded store.
+		normalized := *expected
+		normalized.Normalize()
+		return m.atomicStore.CompareAndSwapTokenState(ctx, &normalized, next, ttl)
 	}
 	// Legacy stores can detect a previously revoked claim. Only AtomicStore
 	// closes the race between this read and the following write.
