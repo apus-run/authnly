@@ -100,12 +100,7 @@ func (m *Manager) LoginWithRefresh(ctx context.Context, loginID string, accessTo
 	if _, err := m.commitPair(ctx, accessState, refreshState, nil, accessToken); err != nil {
 		return nil, err
 	}
-	m.publish(ctx, Event{
-		Type:      EventRefreshIssued,
-		LoginID:   accessState.LoginID,
-		LoginType: accessState.LoginType,
-		Token:     accessState.Token,
-	})
+	m.publishTokenEvent(ctx, EventRefreshIssued, accessState)
 	return &LoginResult{
 		TokenState:   withPlaintextToken(accessState.Clone(), accessToken),
 		RefreshState: withPlaintextToken(refreshState.Clone(), refreshToken),
@@ -256,12 +251,7 @@ func (m *Manager) Refresh(ctx context.Context, refreshToken, nextAccessToken Tok
 	}
 	restore = false
 
-	m.publish(ctx, Event{
-		Type:      EventRefresh,
-		LoginID:   tokenState.LoginID,
-		LoginType: tokenState.LoginType,
-		Token:     tokenState.Token,
-	})
+	m.publishTokenEvent(ctx, EventRefresh, tokenState)
 	// 轮换模式返回新签发的 refresh 明文；非轮换沿用调用方传入的 refresh 明文。
 	plaintextRefresh := refreshToken
 	if m.config.Refresh.RotateRefreshToken {

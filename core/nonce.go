@@ -130,12 +130,7 @@ func (m *Manager) ConsumeNonce(ctx context.Context, nonce TokenValue) (*TokenSta
 		return nil, ErrNonceExpired
 	}
 	state.MarkConsumed(m.now())
-	m.publish(ctx, Event{
-		Type:      EventNonceConsumed,
-		LoginID:   state.LoginID,
-		LoginType: state.LoginType,
-		Token:     state.Token,
-	})
+	m.publishTokenEvent(ctx, EventNonceConsumed, state)
 	// 内部 state.Token 为存储键（哈希），交还调用方时注入其传入的明文 nonce。
 	return withPlaintextToken(state.Clone(), nonce), nil
 }

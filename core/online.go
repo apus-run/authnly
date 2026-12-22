@@ -108,12 +108,7 @@ func (m *Manager) MarkOnline(ctx context.Context, token TokenValue, info OnlineI
 	if err := m.updateTokenState(ctx, expected, state, m.remainingTTL(now, state)); err != nil {
 		return err
 	}
-	m.publish(ctx, Event{
-		Type:      EventOnline,
-		LoginID:   state.LoginID,
-		LoginType: state.LoginType,
-		Token:     state.Token,
-	})
+	m.publishTokenEvent(ctx, EventOnline, state)
 	return nil
 }
 
@@ -133,12 +128,7 @@ func (m *Manager) MarkOffline(ctx context.Context, token TokenValue) error {
 	if err := m.updateTokenState(ctx, expected, state, m.remainingTTL(now, state)); err != nil {
 		return err
 	}
-	m.publish(ctx, Event{
-		Type:      EventOffline,
-		LoginID:   state.LoginID,
-		LoginType: state.LoginType,
-		Token:     state.Token,
-	})
+	m.publishTokenEvent(ctx, EventOffline, state)
 	return nil
 }
 

@@ -310,12 +310,7 @@ func (m *Manager) readTokenState(ctx context.Context, token TokenValue, allowAut
 		if err := m.syncSessionTTL(ctx, state.Subject(), ttl); err != nil {
 			return TokenState{}, err
 		}
-		m.publish(ctx, Event{
-			Type:      EventRenewTimeout,
-			LoginID:   state.LoginID,
-			LoginType: state.LoginType,
-			Token:     state.Token,
-		})
+		m.publishTokenEvent(ctx, EventRenewTimeout, next)
 		return *next, nil
 	}
 
@@ -353,12 +348,7 @@ func (m *Manager) Renew(ctx context.Context, token TokenValue, ttl time.Duration
 	if err := m.syncSessionTTL(ctx, state.Subject(), ttl); err != nil {
 		return err
 	}
-	m.publish(ctx, Event{
-		Type:      EventRenewTimeout,
-		LoginID:   state.LoginID,
-		LoginType: state.LoginType,
-		Token:     state.Token,
-	})
+	m.publishTokenEvent(ctx, EventRenewTimeout, state)
 	return nil
 }
 
@@ -574,6 +564,16 @@ func (m *Manager) CheckAny(ctx context.Context, authorities ...Authority) error 
 
 func (m *Manager) now() time.Time {
 	return m.runtime.Now().UTC()
+}
+
+// Only for events carrying the stored key, before plaintext is attached.
+func (m *Manager) publishTokenEvent(ctx context.Context, typ EventType, state *TokenState) {
+	m.publish(ctx, Event{
+		Type:      typ,
+		LoginID:   state.LoginID,
+		LoginType: state.LoginType,
+		Token:     state.Token,
+	})
 }
 
 func (m *Manager) publish(ctx context.Context, event Event) {

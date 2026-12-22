@@ -127,7 +127,8 @@ func checkCredentials(t *testing.T, atomic bool) {
 	if !atomic {
 		backend = struct{ core.Store }{store}
 	}
-	m := core.NewManager(backend, core.WithConfig(core.Config{
+	bus := core.NewEventBus()
+	m := core.NewManager(backend, core.WithEventBus(bus), core.WithConfig(core.Config{
 		TokenName:    "token",
 		Timeout:      time.Hour,
 		Concurrent:   true,
@@ -143,6 +144,22 @@ func checkCredentials(t *testing.T, atomic bool) {
 	if strings.TrimSpace(string(nonce)) == "" {
 		t.Fatal("GenerateNonce returned empty")
 	}
+
+	want := map[core.EventType]core.TokenValue{
+		core.EventNonceConsumed: derivedKey(string(nonce)),
+		core.EventRenewTimeout:  derivedKey(accessPlain),
+		core.EventOnline:        derivedKey(accessPlain),
+		core.EventOffline:       derivedKey(accessPlain),
+	}
+	bus.Register(core.ListenerFunc(func(_ context.Context, e core.Event) error {
+		if key, ok := want[e.Type]; ok {
+			if e.Token != key {
+				t.Errorf("%s event has wrong credential key", e.Type)
+			}
+			delete(want, e.Type)
+		}
+		return nil
+	}))
 
 	// 带 nonce 的登录 + refresh 签发
 	result, err := m.LoginWithRefresh(ctx, "1001", accessPlain, refreshPlain, core.WithNonce(nonce))
@@ -164,6 +181,19 @@ func checkCredentials(t *testing.T, atomic bool) {
 	got, err := m.GetTokenState(ctx, accessPlain)
 	if err != nil || got.Token != accessPlain {
 		t.Fatalf("GetTokenState by plaintext failed: state=%v err=%v", got, err)
+	}
+
+	if err := m.Renew(ctx, accessPlain, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.MarkOnline(ctx, accessPlain, core.OnlineInfo{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.MarkOffline(ctx, accessPlain); err != nil {
+		t.Fatal(err)
+	}
+	if len(want) != 0 {
+		t.Errorf("missing events: %v", want)
 	}
 
 	// 轮换 refresh
