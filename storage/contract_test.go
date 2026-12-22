@@ -34,30 +34,46 @@ func stores(t *testing.T, f func(*testing.T, core.Store)) {
 }
 
 func storesWithClock(t *testing.T, clock core.Runtime, f func(*testing.T, core.Store, func(time.Duration))) {
-	for _, name := range []string{"memory", "redis", "database"} {
-		t.Run(name, func(t *testing.T) {
-			var s core.Store
-			advance := func(time.Duration) {}
-			switch name {
-			case "memory":
-				s = memory.NewStore(memory.WithRuntime(clock))
-			case "redis":
-				server := miniredis.RunT(t)
-				advance = server.FastForward
-				p, e := rdb.NewRDB("redis://" + server.Addr())
-				must(t, e)
-				s = redisstore.NewStore(p, redisstore.WithRuntime(clock))
-			case "database":
-				p, e := db.NewDB(sqlite.Open(filepath.Join(t.TempDir(), "test.db")))
-				must(t, e)
-				d := dbstore.NewStore(p, dbstore.WithRuntime(clock))
-				must(t, d.Migrate(ctx))
-				s = d
-			}
-			f(t, s, advance)
-		})
-	}
+	storeClients(t, clock, func(t *testing.T, open func() core.Store, advance func(time.Duration)) {
+		f(t, open(), advance)
+	})
 }
+
+func twoClients(t *testing.T, f func(*testing.T, core.Store, core.Store)) {
+	storeClients(t, core.DefaultRuntime(), func(t *testing.T, open func() core.Store, _ func(time.Duration)) {
+		f(t, open(), open())
+	})
+}
+
+// Managers share a memory store. Redis and SQLite clients open independent pools.
+func storeClients(t *testing.T, clock core.Runtime, f func(*testing.T, func() core.Store, func(time.Duration))) {
+	t.Run("memory", func(t *testing.T) {
+		s := memory.NewStore(memory.WithRuntime(clock))
+		f(t, func() core.Store { return s }, func(time.Duration) {})
+	})
+	t.Run("redis", func(t *testing.T) {
+		server := miniredis.RunT(t)
+		f(t, func() core.Store {
+			p, err := rdb.NewRDB("redis://" + server.Addr())
+			must(t, err)
+			client, _ := rdb.Unwrap(p)
+			t.Cleanup(func() { must(t, rdb.Close(client)) })
+			return redisstore.NewStore(p, redisstore.WithRuntime(clock))
+		}, server.FastForward)
+	})
+	t.Run("database", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "test.db")
+		f(t, func() core.Store {
+			p, err := db.NewDB(sqlite.Open(path))
+			must(t, err)
+			t.Cleanup(func() { must(t, p.Close()) })
+			s := dbstore.NewStore(p, dbstore.WithRuntime(clock))
+			must(t, s.Migrate(ctx))
+			return s
+		}, func(time.Duration) {})
+	})
+}
+
 func state() *core.TokenState {
 	return &core.TokenState{Token: "key", LoginID: "alice", LoginType: "login", Kind: core.TokenKindAccess, Status: core.TokenStatusActive}
 }

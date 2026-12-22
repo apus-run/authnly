@@ -32,38 +32,105 @@ func (s claimHook) ConsumeTokenState(c context.Context, token core.TokenValue) (
 	return s.ConsumeTokenStateOfKind(c, token, core.TokenKindRefresh)
 }
 
+// Insert one complete peer operation at a Store boundary, without sleeps.
+type pairSteps struct {
+	claimHook
+	step func(string)
+}
+
+func (s pairSteps) SaveTokenState(c context.Context, st *core.TokenState, ttl time.Duration) error {
+	err := s.Store.SaveTokenState(c, st, ttl)
+	if err == nil && st.Kind == core.TokenKindAccess {
+		s.step("staged")
+	}
+	return err
+}
+
+func (s pairSteps) CompareAndSwapTokenState(c context.Context, old, next *core.TokenState, ttl time.Duration) (bool, error) {
+	if !old.IsConsumed() || next.Status != core.TokenStatusActive {
+		return s.AtomicStore.CompareAndSwapTokenState(c, old, next, ttl)
+	}
+	if next.Kind == core.TokenKindRefresh {
+		s.step("before-commit")
+	}
+	ok, err := s.AtomicStore.CompareAndSwapTokenState(c, old, next, ttl)
+	if ok && err == nil {
+		if next.Kind == core.TokenKindAccess {
+			s.step("activated")
+		} else {
+			s.step("committed")
+		}
+	}
+	return ok, err
+}
+
+// A backend error must never count as evidence of revocation.
+func checkAccess(t *testing.T, m *core.Manager, token core.TokenValue, live bool) {
+	t.Helper()
+	_, err := plugins.Authenticate(ctx, m, token)
+	if (err == nil) != live || err != nil && !errors.Is(err, core.ErrTokenNotFound) && !errors.Is(err, core.ErrTokenInvalid) {
+		t.Fatalf("%s want live=%t, got %v", token, live, err)
+	}
+}
+
+// Redeeming a live refresh changes its chain. Check the original access first.
+func checkRefresh(t *testing.T, m *core.Manager, token core.TokenValue, live bool, loginType string) {
+	t.Helper()
+	access := token + "-probe-a"
+	_, err := m.Refresh(ctx, token, access, core.WithNextRefreshToken(token+"-probe-r"))
+	if !live {
+		if !errors.Is(err, core.ErrRefreshTokenNotFound) && !errors.Is(err, core.ErrRefreshTokenRevoked) {
+			t.Fatalf("refresh %s should be unusable, got %v", token, err)
+		}
+		return
+	}
+	must(t, err)
+	auth, err := plugins.Authenticate(ctx, m, access)
+	must(t, err)
+	if auth.LoginID != "alice" || auth.LoginType != loginType {
+		t.Fatalf("refresh %s issued for %s/%s", token, auth.LoginType, auth.LoginID)
+	}
+}
+
 func TestLogoutAndRefresh(t *testing.T) {
 	for _, rotate := range []bool{false, true} {
 		for _, revoke := range []bool{true, false} {
-			for _, legacy := range []bool{false, true} {
-				t.Run(fmt.Sprintf("rotate=%t/revoke=%t/legacy=%t", rotate, revoke, legacy), func(t *testing.T) {
-					stores(t, func(t *testing.T, s core.Store) {
-						cfg := core.DefaultConfig()
-						cfg.Refresh.RotateRefreshToken = rotate
-						cfg.Refresh.RevokeRefreshOnLogout = revoke
-						base := core.NewManager(s, core.WithConfig(cfg))
-						_, err := base.LoginWithRefresh(ctx, "alice", "a", "r")
+			for _, phase := range []string{"legacy-claim", "claimed", "staged", "before-commit", "committed", "activated"} {
+				t.Run(fmt.Sprintf("rotate=%t/revoke=%t/%s", rotate, revoke, phase), func(t *testing.T) {
+					cfg := core.DefaultConfig()
+					cfg.Refresh.RotateRefreshToken = rotate
+					cfg.Refresh.RevokeRefreshOnLogout = revoke
+					twoClients(t, func(t *testing.T, s, other core.Store) {
+						peer := core.NewManager(other, core.WithConfig(cfg))
+						_, err := peer.LoginWithRefresh(ctx, "alice", "a", "r")
 						must(t, err)
-						_, err = base.Login(ctx, "alice", "staff", core.WithLoginType("staff"))
+						_, err = peer.LoginWithRefresh(ctx, "alice", "staff", "staff-r", core.WithLoginType("staff"))
 						must(t, err)
-						var wrapped core.Store = claimHook{s, s.(core.AtomicStore), func() { must(t, base.LogoutByLoginID(ctx, "alice")) }}
-						if legacy {
+						loggedOut := false
+						step := func(at string) {
+							// A failed reusable commit can also attempt a restore CAS.
+							if !loggedOut && (at == phase || phase == "legacy-claim" && at == "claimed") {
+								loggedOut = true
+								must(t, peer.LogoutByLoginID(ctx, "alice"))
+							}
+						}
+						h := claimHook{s, s.(core.AtomicStore), func() { step("claimed") }}
+						var wrapped core.Store = pairSteps{h, step}
+						if phase == "legacy-claim" {
 							wrapped = legacyWrapper{wrapped}
 						}
 						m := core.NewManager(wrapped, core.WithConfig(cfg))
 						_, err = m.Refresh(ctx, "r", "new", core.WithNextRefreshToken("next"))
-						if !base.IsValid(ctx, "staff") || base.IsValid(ctx, "a") {
-							t.Fatal("incorrect subject scope")
-						}
-						if revoke {
-							if err == nil || base.IsValid(ctx, "new") || base.IsValid(ctx, "next") || base.IsValid(ctx, "r") {
-								t.Fatal("refresh survived logout")
-							}
-						} else {
-							must(t, err)
-							if !base.IsValid(ctx, "new") || base.IsValid(ctx, "next") != rotate || base.IsValid(ctx, "r") == rotate {
-								t.Fatal("independent refresh revoked")
-							}
+						early := phase == "claimed" || phase == "legacy-claim"
+						success := phase == "activated" || early && !revoke
+						checkAccess(t, peer, "a", false)
+						checkAccess(t, peer, "new", early && !revoke)
+						checkAccess(t, peer, "staff", true)
+						checkRefresh(t, peer, "r", !rotate && !revoke, core.DefaultLoginType)
+						checkRefresh(t, peer, "next", rotate && !revoke && success, core.DefaultLoginType)
+						checkRefresh(t, peer, "staff-r", true, "staff")
+						if !loggedOut || (err == nil) != success {
+							t.Fatalf("logout=%t, refresh success=%t, err=%v", loggedOut, success, err)
 						}
 					})
 				})
