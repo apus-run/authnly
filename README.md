@@ -174,6 +174,8 @@ _ = refreshed
 
 每次签发请使用全新的凭证。库检查同一请求内的冲突，不维护跨请求的凭证使用历史。轮换一旦占用旧 refresh，即使后续步骤失败也不能用旧值重试。非轮换模式会尝试释放占用。
 
+配对签发先暂存不可用的 access，提交 refresh 后才激活 access 并发布登录事件。Store 需保留暂存记录的 `consumed` 状态和临时 JSON 标记，激活后 `Metadata` 恢复为业务值。失败可能留下不可用记录，`ListTokenStates` 跳过这类 access。无过期时间时需通过主体撤销或存储清理移除。
+
 使用内置 Store 或完整转发 `core.AtomicStore` 的包装器，才能在并发更新时有条件地提交或释放占用。只转发 `core.Store` 的实现仍可串行使用，跨客户端并发时需自行串行化刷新与撤销。
 
 `Concurrent=false` 时，同一主体的并发登录结束后只保留一个有效 access。重叠请求可能在返回时已被替换。若时钟相同或回退，后续登录的 `CreatedAt` 按已观察到的最大值递增 1 ns，到期时间仍按实际时钟计算。登录先准备共享 Session，后续签发失败可能留下 Session 或改变其 TTL。
@@ -243,7 +245,7 @@ if err := store.Migrate(ctx); err != nil {
 }
 ```
 
-统一模型下 access / refresh / nonce 均存于同一 `token_states` 表（通过 `kind` / `status` 列区分），`sessions` 表存 Session；对已有旧表，`Migrate` 会自动补充 `kind` / `status` 列。
+access、refresh 和 nonce 共用 `token_states` 表，Session 存在 `sessions` 表。旧库升级前请停写并备份。`Migrate` 补齐缺列，按 `state_json` 回填 NULL 或空串的 `kind` 和 `login_type`。JSON 也缺省时分别采用 `access` 和 `login`。遇到无法解码的记录会报错，修复数据后可重新执行。
 
 MySQL 方言的新表使用 `utf8mb4_bin` 区分主体。旧表的 `login_id` 或 `login_type` 使用非二进制排序规则时，`Migrate` 会在执行 DDL 前报出列名。升级前请停写、备份并核对原表定义。以下示例适用于默认列定义，已在 MariaDB 11.4 验证。
 
@@ -420,7 +422,7 @@ Cookie 写入原始 token，不拼 Header 前缀。正 TTL 设置浏览器期限
 
 显式 `WithCookieConfig` 的空 Name 在读写两侧均使用默认名 `token`；未指定 CookieConfig 时，读取仍沿用 TokenName。Path 必须为绝对路径。写入前验证 Cookie 内容和配置；SameSite=None 必须同时启用 Secure，`__Secure-` / `__Host-` 名称必须满足其属性约束。后台示例的登录、刷新、注销和撤销 refresh 已使用这些工具。
 
-完整实现 `AtomicStore` 且不轮换 refresh 时，同一 refresh token 的并发刷新也会先原子占用，未取得执行权的请求不修改 access。完成后重新激活该 refresh；失败时使用条件更新释放占用，不覆盖并发撤销。若进程中断或存储故障导致无法释放，占用保持不可用，需要重新登录。
+完整实现 `AtomicStore` 且不轮换 refresh 时，同一 refresh token 的并发刷新也会先原子占用，未取得执行权的请求不修改 access。签发失败时，按占用或已提交的快照尝试恢复原关联，不覆盖并发撤销。若进程中断或存储故障导致无法释放，占用保持不可用，需要重新登录。
 
 Session 序列化会拒绝可见对象图中的循环引用并返回 JSON 错误，包括 Session 自引用和相互引用；自定义 JSON/Text marshaler 仍负责自身的编码逻辑。
 
