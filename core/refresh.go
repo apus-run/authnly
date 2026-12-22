@@ -177,10 +177,11 @@ func (m *Manager) Refresh(ctx context.Context, refreshToken, nextAccessToken Tok
 	if err != nil {
 		return nil, err
 	}
-	expected := state.Clone()
-	expected.MarkConsumed(m.now())
+	expected := state
 	restore := !m.config.Refresh.RotateRefreshToken
 	if restore {
+		expected = state.Clone()
+		expected.MarkConsumed(m.now())
 		original := state.Clone()
 		defer func() {
 			if !restore {
