@@ -410,8 +410,8 @@ func (s *Store) EnsureSession(ctx context.Context, subject core.LoginSubject, tt
 	return s.db.DB(ctx).Clauses(clause.OnConflict{
 		Columns: []clause.Column{{Name: "login_id"}, {Name: "login_type"}},
 		DoUpdates: clause.Set{
-			{Column: clause.Column{Name: "data_json"}, Value: clause.Expr{SQL: "CASE WHEN expires_at IS NOT NULL AND expires_at <= ? THEN ? ELSE data_json END", Vars: []any{now, data}}},
-			{Column: clause.Column{Name: "created_at"}, Value: clause.Expr{SQL: "CASE WHEN expires_at IS NOT NULL AND expires_at <= ? THEN ? ELSE created_at END", Vars: []any{now, now}}},
+			{Column: clause.Column{Name: "data_json"}, Value: clause.Expr{SQL: "CASE WHEN sessions.expires_at <= ? THEN ? ELSE sessions.data_json END", Vars: []any{now, data}}},
+			{Column: clause.Column{Name: "created_at"}, Value: clause.Expr{SQL: "CASE WHEN sessions.expires_at <= ? THEN ? ELSE sessions.created_at END", Vars: []any{now, now}}},
 			{Column: clause.Column{Name: "expires_at"}, Value: expires},
 		},
 	}).Create(&record).Error

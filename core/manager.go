@@ -76,6 +76,12 @@ func (m *Manager) login(ctx context.Context, loginID string, token TokenValue, l
 
 	now := m.now()
 	subject := LoginSubject{LoginID: loginID, LoginType: loginOpts.loginType}.Normalize()
+	// Prepare the session before replacing or issuing credentials. A failed
+	// session write must never require an unconditional token deletion.
+	ttl := max(m.config.Timeout, 0)
+	if err := m.syncSessionTTL(ctx, subject, ttl); err != nil {
+		return nil, err
+	}
 
 	if !m.config.Concurrent {
 		if err := m.store.DeleteTokenStates(ctx, subject, TokenKindAccess); err != nil {
@@ -91,12 +97,8 @@ func (m *Manager) login(ctx context.Context, loginID string, token TokenValue, l
 		})
 	}
 
-	var (
-		expiresAt *time.Time
-		ttl       time.Duration
-	)
-	if m.config.Timeout > 0 {
-		ttl = m.config.Timeout
+	var expiresAt *time.Time
+	if ttl > 0 {
 		exp := now.Add(ttl).UTC()
 		expiresAt = &exp
 	}
@@ -113,9 +115,6 @@ func (m *Manager) login(ctx context.Context, loginID string, token TokenValue, l
 		Metadata:     cloneRawMessage(loginOpts.metadata),
 	}
 	if err := m.store.SaveTokenState(ctx, state, ttl); err != nil {
-		return nil, err
-	}
-	if err := m.syncSessionTTL(ctx, subject, ttl); err != nil {
 		return nil, err
 	}
 
