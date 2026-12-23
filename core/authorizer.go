@@ -92,7 +92,13 @@ func (a *MemoryAuthorizer) mergeAuthorities(loginID string, authorityType Author
 			next = append(next, authority)
 		}
 	}
-	next = append(next, authorities...)
+	for _, authority := range authorities {
+		authority.Value = strings.TrimSpace(authority.Value)
+		if authority.Value == "" {
+			continue
+		}
+		next = append(next, authority)
+	}
 	a.authorities[loginID] = next
 }
 

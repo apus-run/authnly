@@ -468,3 +468,33 @@ func TestAuthorityShortCircuit(t *testing.T) {
 		}
 	}
 }
+
+func TestMemoryAuthorizerSkipsBlankRolesAndPermissions(t *testing.T) {
+	a := core.NewMemoryAuthorizer()
+	a.SetRoles(" 1001 ", []string{" ", " admin ", ""})
+	a.SetPermissions("1001", []string{"", "  ", " user:read "})
+
+	got, err := a.GetAuthorities(context.Background(), "1001")
+	if err != nil {
+		t.Fatalf("GetAuthorities failed: %v", err)
+	}
+	if len(got) != 2 || got[0] != core.Role("admin") || got[1] != core.Permission("user:read") {
+		t.Fatalf("unexpected normalized authorities: %#v", got)
+	}
+	for _, authority := range got {
+		if ok, err := a.HasAuthority(t.Context(), "1001", authority); err != nil || !ok {
+			t.Fatalf("authority %v not granted: ok=%t err=%v", authority, ok, err)
+		}
+	}
+	a.SetRoles("1001", []string{" ", ""})
+	got, err = a.GetAuthorities(t.Context(), "1001")
+	if err != nil || len(got) != 1 || got[0] != core.Permission("user:read") {
+		t.Fatalf("clearing roles changed permissions: %v err=%v", got, err)
+	}
+	a.SetRoles("1001", []string{" editor "})
+	a.SetPermissions("1001", nil)
+	got, err = a.GetAuthorities(t.Context(), "1001")
+	if err != nil || len(got) != 1 || got[0] != core.Role("editor") {
+		t.Fatalf("clearing permissions changed roles: %v err=%v", got, err)
+	}
+}
