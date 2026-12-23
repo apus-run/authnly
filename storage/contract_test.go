@@ -641,16 +641,32 @@ func (s *refreshDeleteFailure) DeleteTokenState(c context.Context, k core.TokenV
 func TestNonRotatingRefreshReleasesFailedClaim(t *testing.T) {
 	for _, mode := range []string{"storage-error", "cancellation", "revocation"} {
 		t.Run(mode, func(t *testing.T) {
-			stores(t, func(t *testing.T, s core.Store) {
+			twoClients(t, func(t *testing.T, s, other core.Store) {
 				config := core.DefaultConfig()
 				config.Refresh.RotateRefreshToken = false
-				base := core.NewManager(s, core.WithConfig(config))
+				bus := core.NewEventBus()
+				base := core.NewManager(other, core.WithConfig(config), core.WithEventBus(bus))
 				_, err := base.LoginWithRefresh(ctx, "alice", "a", "r")
 				must(t, err)
+				events := 0
+				bus.Register(core.ListenerFunc(func(context.Context, core.Event) error {
+					events++
+					return nil
+				}))
 				failure := errors.New("injected deletion failure")
 				request, cancel := context.WithCancel(ctx)
 				defer cancel()
+				reachedDelete := false
 				wrapped := &refreshDeleteFailure{Store: s, AtomicStore: s.(core.AtomicStore), fail: func() error {
+					reachedDelete = true
+					// Replay the historical schedule before the first request
+					// can delete A. The competing client must have no side effects.
+					result, err := base.Refresh(ctx, "r", "competitor")
+					if result != nil || !errors.Is(err, core.ErrRefreshTokenRevoked) || events != 0 {
+						t.Fatalf("competing refresh returned %v, %v, events=%d", result, err, events)
+					}
+					checkAccess(t, base, "a", true)
+					checkAccess(t, base, "competitor", false)
 					if mode == "cancellation" {
 						cancel()
 						return context.Canceled
@@ -662,6 +678,9 @@ func TestNonRotatingRefreshReleasesFailedClaim(t *testing.T) {
 				}}
 				m := core.NewManager(wrapped, core.WithConfig(config))
 				_, err = m.Refresh(request, "r", "b")
+				if !reachedDelete {
+					t.Fatal("refresh did not reach deletion")
+				}
 				if mode == "cancellation" {
 					if !errors.Is(err, context.Canceled) {
 						t.Fatalf("error=%v", err)
@@ -672,6 +691,8 @@ func TestNonRotatingRefreshReleasesFailedClaim(t *testing.T) {
 				if !base.IsValid(ctx, "a") {
 					t.Fatal("failed request changed old access")
 				}
+				checkAccess(t, base, "b", false)
+				checkAccess(t, base, "competitor", false)
 				_, err = base.Refresh(ctx, "r", "c")
 				if mode == "revocation" {
 					if !errors.Is(err, core.ErrRefreshTokenRevoked) {
