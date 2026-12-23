@@ -60,7 +60,7 @@ func (m *Manager) Login(ctx context.Context, loginID string, token TokenValue, o
 		if stageErr != nil {
 			return nil, stageErr
 		}
-		err = m.updateTokenState(ctx, pending, state, m.remainingTTL(m.now(), state))
+		err = m.activateIssued(ctx, pending, state)
 	}
 	if err != nil {
 		return nil, err

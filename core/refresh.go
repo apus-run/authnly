@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -97,7 +98,7 @@ func (m *Manager) LoginWithRefresh(ctx context.Context, loginID string, accessTo
 	}
 
 	refreshState := m.newRefreshState(refreshToken, accessState)
-	if _, err := m.commitPair(ctx, accessState, refreshState, nil, accessToken); err != nil {
+	if err := m.commitPair(ctx, accessState, refreshState, nil, accessToken); err != nil {
 		return nil, err
 	}
 	m.publishTokenEvent(ctx, EventRefreshIssued, accessState)
@@ -172,11 +173,12 @@ func (m *Manager) Refresh(ctx context.Context, refreshToken, nextAccessToken Tok
 	if err != nil {
 		return nil, err
 	}
-	expected := state
+	var nextRefreshState *TokenState
+	claim := state
 	restore := !m.config.Refresh.RotateRefreshToken
 	if restore {
-		expected = state.Clone()
-		expected.MarkConsumed(m.now())
+		claim = state.Clone()
+		claim.MarkConsumed(m.now())
 		original := state.Clone()
 		defer func() {
 			if !restore {
@@ -184,7 +186,7 @@ func (m *Manager) Refresh(ctx context.Context, refreshToken, nextAccessToken Tok
 			}
 			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 			defer cancel()
-			if cleanupErr := m.updateTokenState(cleanup, expected, original, m.remainingTTL(m.now(), original)); cleanupErr != nil {
+			if cleanupErr := m.restoreRefresh(cleanup, claim, nextRefreshState, original); cleanupErr != nil {
 				err = errors.Join(err, fmt.Errorf("restore refresh token: %w", cleanupErr))
 			}
 		}()
@@ -223,7 +225,6 @@ func (m *Manager) Refresh(ctx context.Context, refreshToken, nextAccessToken Tok
 		return nil, err
 	}
 
-	var nextRefreshState *TokenState
 	now := m.now()
 	if m.config.Refresh.RotateRefreshToken {
 		nextRefreshState = m.newRefreshState(flowOpts.nextRefreshToken, tokenState)
@@ -241,12 +242,7 @@ func (m *Manager) Refresh(ctx context.Context, refreshToken, nextAccessToken Tok
 		state.Touch(now)
 		nextRefreshState = state
 	}
-	committed, err := m.commitPair(ctx, tokenState, nextRefreshState, expected, nextAccessToken)
-	if err != nil {
-		if committed {
-			// Undo the new link only if no one has since used the refresh.
-			expected = nextRefreshState
-		}
+	if err = m.commitPair(ctx, tokenState, nextRefreshState, claim, nextAccessToken); err != nil {
 		return nil, err
 	}
 	restore = false
@@ -261,6 +257,35 @@ func (m *Manager) Refresh(ctx context.Context, refreshToken, nextAccessToken Tok
 		TokenState:   withPlaintextToken(tokenState.Clone(), nextAccessToken),
 		RefreshState: withPlaintextToken(nextRefreshState.Clone(), plaintextRefresh),
 	}, nil
+}
+
+// A failed commit may have taken effect. The read selects the expected
+// snapshot; never use a peer's latest state as the CAS precondition.
+func (m *Manager) restoreRefresh(ctx context.Context, claim, next, original *TokenState) error {
+	ttl := m.remainingTTL(m.now(), original)
+	if next == nil {
+		return m.updateTokenState(ctx, claim, original, ttl)
+	}
+	current, found, err := m.store.GetTokenState(ctx, claim.Token)
+	if err != nil {
+		return err
+	}
+	if !found || current == nil {
+		return ErrTokenInvalid
+	}
+	if current.IsConsumed() {
+		return m.updateTokenState(ctx, claim, original, ttl)
+	}
+	// JSON stores compact and escape RawMessage. All other fields, including
+	// the access link and deadline, must still match this request's commit.
+	expected := *next
+	if !bytes.Equal(current.Metadata, next.Metadata) && len(next.Metadata) != 0 {
+		expected.Metadata, err = json.Marshal(next.Metadata)
+		if err != nil {
+			return err
+		}
+	}
+	return m.updateTokenState(ctx, &expected, original, ttl)
 }
 
 // Stage an unusable credential. A temporary JSON string distinguishes this
@@ -290,43 +315,58 @@ func (m *Manager) stage(ctx context.Context, next *TokenState) (*TokenState, err
 	return stored.Clone(), nil
 }
 
+// A failed response can follow a successful write. Only compensate fresh
+// issuances, never an explicit CAS miss or a reusable refresh claim.
+func (m *Manager) activateIssued(ctx context.Context, pending, issued *TokenState) error {
+	ok, err := m.tryUpdateTokenState(ctx, pending, issued, m.remainingTTL(m.now(), issued))
+	if err != nil {
+		return m.rollbackIssued(ctx, issued, err)
+	}
+	if !ok {
+		return ErrTokenInvalid
+	}
+	return nil
+}
+
 // Subject logout removes refresh claims before access. If it wins before
 // refresh commits, the access stays inactive. If it wins afterwards, it
 // sees the staged access and CAS cannot recreate a deleted key.
-// The boolean reports whether refresh committed, even if access failed.
-func (m *Manager) commitPair(ctx context.Context, access, refresh, claim *TokenState, plaintext TokenValue) (bool, error) {
+func (m *Manager) commitPair(ctx context.Context, access, refresh, claim *TokenState, plaintext TokenValue) error {
 	pendingAccess, err := m.stage(ctx, access)
 	if err != nil {
-		return false, err
+		return err
 	}
 	reusable := claim != nil && !m.config.Refresh.RotateRefreshToken
-	expected := claim
-	if !reusable {
-		expected, err = m.stage(ctx, refresh)
+	if reusable {
+		if err := m.updateTokenState(ctx, claim, refresh, m.remainingTTL(m.now(), refresh)); err != nil {
+			return err
+		}
+	} else {
+		pendingRefresh, err := m.stage(ctx, refresh)
 		if err != nil {
-			return false, err
+			return err
 		}
 		if claim != nil {
 			current, found, err := m.store.GetTokenState(ctx, claim.Token)
 			if err != nil {
-				return false, err
+				return err
 			}
 			if !found || current == nil || !current.IsConsumed() || current.Kind != TokenKindRefresh ||
 				current.Subject().Normalize() != claim.Subject().Normalize() || !current.CreatedAt.Equal(claim.CreatedAt) {
-				return false, ErrRefreshTokenRevoked
+				return ErrRefreshTokenRevoked
 			}
 		}
+		if err := m.activateIssued(ctx, pendingRefresh, refresh); err != nil {
+			return err
+		}
 	}
-	if err = m.updateTokenState(ctx, expected, refresh, m.remainingTTL(m.now(), refresh)); err != nil {
-		return false, err
-	}
-	if err = m.updateTokenState(ctx, pendingAccess, access, m.remainingTTL(m.now(), access)); err == nil {
+	if err = m.activateIssued(ctx, pendingAccess, access); err == nil {
 		err = m.finishLogin(ctx, access, plaintext)
 	}
 	if err != nil && !reusable {
-		return true, m.rollbackIssued(ctx, refresh, err)
+		return m.rollbackIssued(ctx, refresh, err)
 	}
-	return true, err
+	return err
 }
 
 // Undo only this issuance. The caller must supply a fresh key for each login.

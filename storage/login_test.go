@@ -369,22 +369,35 @@ func checkFailure(t *testing.T, peer *core.Manager, bus core.EventBus, want core
 type failActivation struct {
 	core.Store
 	core.AtomicStore
-	before func() error
+	kind   core.TokenKind
+	before func(*core.TokenState) error
 }
 
+var errLostResponse = errors.New("activation response lost")
+
 func (s failActivation) CompareAndSwapTokenState(c context.Context, before, after *core.TokenState, ttl time.Duration) (bool, error) {
-	if after.Kind == core.TokenKindAccess && after.Status == core.TokenStatusActive {
-		if err := s.before(); err != nil {
-			return false, err
-		}
+	if after.Kind != s.kind || !before.IsConsumed() || after.Status != core.TokenStatusActive {
+		return s.AtomicStore.CompareAndSwapTokenState(c, before, after, ttl)
 	}
-	return s.AtomicStore.CompareAndSwapTokenState(c, before, after, ttl)
+	failure := s.before(after)
+	if failure != nil && failure != errLostResponse {
+		return false, failure
+	}
+	ok, err := s.AtomicStore.CompareAndSwapTokenState(c, before, after, ttl)
+	if ok && err == nil && failure == errLostResponse {
+		return false, errLostResponse
+	}
+	return ok, err
 }
 
 func TestRefreshFailedActivation(t *testing.T) {
 	for _, rotate := range []bool{false, true} {
 		for _, takeover := range []bool{false, true} {
-			for _, failure := range []error{context.Canceled, errors.New("write refused")} {
+			failures := []error{context.Canceled, errors.New("write refused")}
+			if !takeover {
+				failures = append(failures, errLostResponse)
+			}
+			for _, failure := range failures {
 				t.Run(fmt.Sprintf("rotate=%t/takeover=%t/%v", rotate, takeover, failure), func(t *testing.T) {
 					twoClients(t, func(t *testing.T, s, other core.Store) {
 						cfg := core.DefaultConfig()
@@ -396,7 +409,7 @@ func TestRefreshFailedActivation(t *testing.T) {
 						check := checkFailure(t, peer, bus, core.EventLogout)
 						req, cancel := context.WithCancel(ctx)
 						defer cancel()
-						wrapped := failActivation{s, s.(core.AtomicStore), func() error {
+						wrapped := failActivation{s, s.(core.AtomicStore), core.TokenKindAccess, func(access *core.TokenState) error {
 							key := core.TokenValue("r")
 							if rotate {
 								key = "s"
@@ -404,7 +417,7 @@ func TestRefreshFailedActivation(t *testing.T) {
 							checkAccess(t, peer, "b", false)
 							committed, readErr := peer.GetTokenState(ctx, key)
 							must(t, readErr)
-							if committed.Kind != core.TokenKindRefresh || committed.Refresh == nil || committed.Refresh.AccessToken == pair.RefreshState.Refresh.AccessToken {
+							if committed.Kind != core.TokenKindRefresh || committed.Refresh == nil || committed.Refresh.AccessToken != access.Token {
 								t.Fatal("new refresh link not committed before activation")
 							}
 							if takeover {
@@ -418,7 +431,8 @@ func TestRefreshFailedActivation(t *testing.T) {
 							return failure
 						}}
 						m := core.NewManager(wrapped, core.WithConfig(cfg), core.WithEventBus(bus))
-						result, err := m.Refresh(req, "r", "b", core.WithNextRefreshToken("s"))
+						result, err := m.Refresh(req, "r", "b", core.WithNextRefreshToken("s"),
+							core.WithRefreshMetadata([]byte(`{ "n": "<" }`)))
 						if result != nil || !errors.Is(err, failure) {
 							t.Fatalf("refresh returned %v, %v", result, err)
 						}
@@ -429,7 +443,8 @@ func TestRefreshFailedActivation(t *testing.T) {
 						if !rotate {
 							current, err := peer.GetTokenState(ctx, "r")
 							must(t, err)
-							if current.Refresh.AccessToken != pair.RefreshState.Refresh.AccessToken {
+							if current.Refresh == nil || current.Refresh.AccessToken != pair.RefreshState.Refresh.AccessToken ||
+								string(current.Metadata) != string(pair.RefreshState.Metadata) {
 								t.Fatal("compensation changed refresh link")
 							}
 						}
@@ -440,6 +455,44 @@ func TestRefreshFailedActivation(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+func TestReusableRefreshCompensation(t *testing.T) {
+	for _, renewed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("renewed=%t", renewed), func(t *testing.T) {
+			twoClients(t, func(t *testing.T, s, other core.Store) {
+				cfg := core.DefaultConfig()
+				cfg.Refresh.RotateRefreshToken = false
+				peer := core.NewManager(other, core.WithConfig(cfg))
+				pair, err := peer.LoginWithRefresh(ctx, "alice", "a", "r")
+				must(t, err)
+				want := pair.RefreshState
+				w := failActivation{s, s.(core.AtomicStore), core.TokenKindRefresh, func(*core.TokenState) error { return errLostResponse }}
+				if renewed {
+					w.kind = core.TokenKindAccess
+					w.before = func(*core.TokenState) error {
+						must(t, peer.Renew(ctx, "r", time.Minute))
+						want, err = peer.GetTokenState(ctx, "r")
+						must(t, err)
+						return errLostResponse
+					}
+				}
+				m := core.NewManager(w, core.WithConfig(cfg))
+				_, err = m.Refresh(ctx, "r", "b", core.WithRefreshMetadata([]byte(`{ "n": "<" }`)))
+				if !errors.Is(err, errLostResponse) {
+					t.Fatal(err)
+				}
+				checkAccess(t, peer, "b", false)
+				current, err := peer.GetTokenState(ctx, "r")
+				must(t, err)
+				if current.Refresh == nil || current.Refresh.AccessToken != want.Refresh.AccessToken ||
+					!current.ExpiresAt.Equal(*want.ExpiresAt) || string(current.Metadata) != string(want.Metadata) {
+					t.Fatal("lost the expected refresh link, deadline or metadata")
+				}
+				checkRefresh(t, peer, "r", true, core.DefaultLoginType)
+			})
+		})
 	}
 }
 
@@ -507,4 +560,108 @@ func TestSingleSessionPartialReplacement(t *testing.T) {
 			})
 		}
 	}
+}
+
+// Verify LoginWithRefresh activation failure rolls back the committed refresh
+// and emits no login or refresh-issued events.
+func TestLoginWithRefreshFailedActivation(t *testing.T) {
+	for _, failure := range []error{context.Canceled, errors.New("activation refused"), errLostResponse} {
+		t.Run(failure.Error(), func(t *testing.T) {
+			twoClients(t, func(t *testing.T, s, other core.Store) {
+				peer := core.NewManager(other)
+				_, err := peer.LoginWithRefresh(ctx, "alice", "previous", "previous-r")
+				must(t, err)
+				bus := core.NewEventBus()
+				var events []core.EventType
+				bus.Register(core.ListenerFunc(func(_ context.Context, e core.Event) error {
+					events = append(events, e.Type)
+					return nil
+				}))
+				req, cancel := context.WithCancel(ctx)
+				defer cancel()
+				wrapped := failActivation{s, s.(core.AtomicStore), core.TokenKindAccess, func(*core.TokenState) error {
+					if failure == context.Canceled {
+						cancel()
+						return nil
+					}
+					return failure
+				}}
+				m := core.NewManager(wrapped, core.WithEventBus(bus))
+				res, err := m.LoginWithRefresh(req, "alice", "a-new", "r-new")
+				if res != nil || !errors.Is(err, failure) {
+					t.Fatalf("LoginWithRefresh returned %v, %v", res, err)
+				}
+				if len(events) != 0 {
+					t.Fatalf("unexpected events on failed paired login: %v", events)
+				}
+				checkAccess(t, peer, "a-new", false)
+				checkRefresh(t, peer, "r-new", false, core.DefaultLoginType)
+				checkAccess(t, peer, "previous", true)
+				checkRefresh(t, peer, "previous-r", true, core.DefaultLoginType)
+			})
+		})
+	}
+}
+
+func TestLostStagedLoginResponse(t *testing.T) {
+	twoClients(t, func(t *testing.T, s, other core.Store) {
+		peer := core.NewManager(other)
+		cfg := core.DefaultConfig()
+		cfg.Concurrent = false
+		w := failActivation{s, s.(core.AtomicStore), core.TokenKindAccess, func(*core.TokenState) error { return errLostResponse }}
+		t.Run("single", func(t *testing.T) {
+			m := core.NewManager(w, core.WithConfig(cfg))
+			if _, err := m.Login(ctx, "alice", "single"); !errors.Is(err, errLostResponse) {
+				t.Fatal(err)
+			}
+			checkAccess(t, peer, "single", false)
+		})
+		t.Run("refresh", func(t *testing.T) {
+			w.kind = core.TokenKindRefresh
+			m := core.NewManager(w)
+			if _, err := m.LoginWithRefresh(ctx, "alice", "a", "r"); !errors.Is(err, errLostResponse) {
+				t.Fatal(err)
+			}
+			checkAccess(t, peer, "a", false)
+			checkRefresh(t, peer, "r", false, core.DefaultLoginType)
+		})
+	})
+}
+
+type failRollback struct {
+	core.Store
+	core.AtomicStore
+	activateErr error
+	rollbackErr error
+}
+
+func (s failRollback) CompareAndSwapTokenState(c context.Context, before, after *core.TokenState, ttl time.Duration) (bool, error) {
+	if after.Kind == core.TokenKindAccess && after.Status == core.TokenStatusActive {
+		return false, s.activateErr
+	}
+	if after.Kind == core.TokenKindRefresh && after.Status == core.TokenStatusRevoked {
+		return false, s.rollbackErr
+	}
+	return s.AtomicStore.CompareAndSwapTokenState(c, before, after, ttl)
+}
+
+// When rollback itself fails, errors.Join surfaces both errors and the caller
+// can converge back to a safe state with an idempotent subject logout.
+func TestCompensationFailureRecoveryByLogout(t *testing.T) {
+	twoClients(t, func(t *testing.T, s, other core.Store) {
+		peer := core.NewManager(other)
+		activateErr := errors.New("activate failed")
+		rollbackErr := errors.New("rollback failed")
+		wrapped := failRollback{s, s.(core.AtomicStore), activateErr, rollbackErr}
+		m := core.NewManager(wrapped)
+		_, err := m.LoginWithRefresh(ctx, "alice", "a-fail", "r-fail")
+		if !errors.Is(err, activateErr) || !errors.Is(err, rollbackErr) {
+			t.Fatalf("expected joined activate+rollback error, got %v", err)
+		}
+		checkAccess(t, peer, "a-fail", false)
+		// Recovery contract: caller invokes idempotent LogoutByLoginID.
+		must(t, peer.LogoutByLoginID(ctx, "alice"))
+		checkAccess(t, peer, "a-fail", false)
+		checkRefresh(t, peer, "r-fail", false, core.DefaultLoginType)
+	})
 }
