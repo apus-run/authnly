@@ -292,8 +292,8 @@ func (s *Store) consumeTokenState(ctx context.Context, token core.TokenValue, ki
 		now := s.now().UTC()
 		expired := record.ExpiresAt != nil && !now.Before(record.ExpiresAt.UTC())
 		if expired {
-			// 过期等同不存在：物理删除并返回 found=false。
-			return tx.Where("token = ?", string(token)).Delete(&tokenStateRecord{}).Error
+			// 过期等同不存在：按快照条件删除，避免 SQLite 忽略 FOR UPDATE 时误删并发重签的新行。
+			return tx.Where("token = ? AND state_json = ? AND expires_at <= ?", string(token), record.StateJSON, now).Delete(&tokenStateRecord{}).Error
 		}
 
 		found = true

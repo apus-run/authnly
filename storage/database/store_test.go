@@ -2,6 +2,7 @@ package database_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"path/filepath"
 	"sync"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/apus-run/gala/components/db"
 	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
 
 	"github.com/apus-run/authnly/core"
 	dbstore "github.com/apus-run/authnly/storage/database"
@@ -519,5 +521,69 @@ func TestConsumeNeedsOneUpdatedRow(t *testing.T) {
 	got, found, err := s.ConsumeTokenState(ctx, n.Token)
 	if err != nil || !found || got == nil || !got.IsConsumed() {
 		t.Fatalf("lost claim returned %+v, found=%v, err=%v", got, found, err)
+	}
+}
+
+// Simulate replacement after SELECT inside the transaction. This isolates
+// the stale DELETE predicate from SQLite's connection-level locking.
+func TestExpiredConsumeKeepsReplacement(t *testing.T) {
+	ctx := t.Context()
+	now := time.Date(2026, 12, 23, 0, 0, 0, 0, time.UTC)
+	p, err := db.NewDB(sqlite.Open(filepath.Join(t.TempDir(), "expiry.db")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := p.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	s := dbstore.NewStore(p, dbstore.WithRuntime(core.Runtime{Now: func() time.Time { return now }}))
+	if err := s.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	n := nonceState("key")
+	if err := s.SaveTokenState(ctx, n, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(2 * time.Minute)
+	deadline := now.Add(time.Hour)
+	fresh := nonceState("key")
+	fresh.CreatedAt, fresh.ExpiresAt = now, &deadline
+	fresh.Metadata = json.RawMessage(`{"generation":"new"}`)
+	fresh.Normalize()
+	encoded, err := json.Marshal(fresh)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fired := false
+	const callback = "replace_expired_consume"
+	if err := p.DB(ctx).Callback().Query().After("gorm:query").Register(callback, func(tx *gorm.DB) {
+		if fired || tx.Statement.Table != "token_states" || tx.Error != nil {
+			return
+		}
+		fired = true
+		next := tx.Session(&gorm.Session{NewDB: true})
+		_ = tx.AddError(next.Exec("UPDATE token_states SET state_json = ?, expires_at = ?, created_at = ? WHERE token = ?",
+			encoded, fresh.ExpiresAt, fresh.CreatedAt, string(fresh.Token)).Error)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := p.DB(ctx).Callback().Query().Remove(callback); err != nil {
+			t.Error(err)
+		}
+	})
+	st, found, err := s.ConsumeTokenStateOfKind(ctx, n.Token, core.TokenKindNonce)
+	if err != nil || found || st != nil || !fired {
+		t.Fatalf("consume=%+v found=%t fired=%t err=%v", st, found, fired, err)
+	}
+	got, found, err := s.GetTokenState(ctx, fresh.Token)
+	if err != nil || !found || got == nil || !got.IsActive(now) || !got.ExpiresAt.Equal(deadline) || string(got.Metadata) != string(fresh.Metadata) {
+		t.Fatalf("replacement lost: %+v found=%t err=%v", got, found, err)
+	}
+	_, found, err = s.ConsumeTokenStateOfKind(ctx, fresh.Token, core.TokenKindNonce)
+	if err != nil || !found {
+		t.Fatalf("new nonce not consumable: found=%t err=%v", found, err)
 	}
 }
