@@ -2,11 +2,15 @@ package redis_test
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/alicebob/miniredis/v2"
+	"github.com/alicebob/miniredis/v2/server"
 	"github.com/apus-run/gala/components/rdb"
 
 	"github.com/apus-run/authnly/core"
@@ -387,5 +391,185 @@ func TestStoreRedisSessionTTL(t *testing.T) {
 	mr.FastForward(2 * time.Minute)
 	if _, ok, _ := store.GetSession(ctx, subject); ok {
 		t.Fatal("expired session should be evicted by Redis TTL")
+	}
+}
+
+func TestStoreDeleteRetriesOnConcurrentMutation(t *testing.T) {
+	store, _ := newStore(t)
+	ctx := context.Background()
+	subject := core.LoginSubject{LoginID: "1001", LoginType: "login"}
+
+	for i := range 20 {
+		key := core.TokenValue("t-concurrent-" + string(rune('a'+i)))
+		if err := store.SaveTokenState(ctx, tokenState(string(key), subject.LoginID, subject.LoginType), time.Hour); err != nil {
+			t.Fatalf("SaveTokenState failed: %v", err)
+		}
+		var wg sync.WaitGroup
+		wg.Go(func() {
+			if st, ok, err := store.GetTokenState(ctx, key); err == nil && ok {
+				next := st.Clone()
+				next.Touch(time.Now().UTC())
+				_, _ = store.CompareAndSwapTokenState(ctx, st, next, time.Hour)
+			}
+		})
+		if err := store.DeleteTokenState(ctx, key); err != nil {
+			wg.Wait()
+			t.Fatalf("DeleteTokenState(%s) failed under concurrent update: %v", key, err)
+		}
+		wg.Wait()
+		if _, ok, err := store.GetTokenState(ctx, key); err != nil || ok {
+			t.Fatalf("token %s survived delete: ok=%v err=%v", key, ok, err)
+		}
+	}
+
+	for i := range 10 {
+		key := core.TokenValue("r-concurrent-" + string(rune('a'+i)))
+		if err := store.SaveTokenState(ctx, refreshState(string(key), subject.LoginID, subject.LoginType), time.Hour); err != nil {
+			t.Fatalf("SaveTokenState(refresh) failed: %v", err)
+		}
+		var wg sync.WaitGroup
+		wg.Go(func() {
+			_, _, _ = store.ConsumeTokenStateOfKind(ctx, key, core.TokenKindRefresh)
+		})
+		if err := store.DeleteTokenStates(ctx, subject, core.TokenKindRefresh); err != nil {
+			wg.Wait()
+			t.Fatalf("DeleteTokenStates failed under concurrent consume: %v", err)
+		}
+		wg.Wait()
+		if _, ok, err := store.GetTokenState(ctx, key); err != nil || ok {
+			t.Fatalf("refresh %s survived DeleteTokenStates: ok=%v err=%v", key, ok, err)
+		}
+	}
+}
+
+func TestStoreDeleteTokenStatesSkipsReboundSubject(t *testing.T) {
+	store, _ := newStore(t)
+	ctx := context.Background()
+	alice := core.LoginSubject{LoginID: "alice", LoginType: "login"}
+	bob := core.LoginSubject{LoginID: "bob", LoginType: "login"}
+
+	if err := store.SaveTokenState(ctx, tokenState("k1", alice.LoginID, alice.LoginType), time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SaveTokenState(ctx, tokenState("k1", bob.LoginID, bob.LoginType), time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.DeleteTokenStates(ctx, alice, core.TokenKindAccess); err != nil {
+		t.Fatalf("DeleteTokenStates(alice) failed: %v", err)
+	}
+	got, ok, err := store.GetTokenState(ctx, "k1")
+	if err != nil || !ok || got.LoginID != "bob" {
+		t.Fatalf("bob's rebound token was removed: got=%+v ok=%v err=%v", got, ok, err)
+	}
+}
+
+// Change the live state after the deleter reads it and before its Lua CAS.
+// The peer uses a separate pool, without sleeps or scheduler assumptions.
+func TestStoreDeleteConflictBoundaries(t *testing.T) {
+	for _, bulk := range []bool{false, true} {
+		for _, change := range []string{"update", "subject", "kind", "exhausted"} {
+			t.Run(fmt.Sprintf("bulk=%t/%s", bulk, change), func(t *testing.T) {
+				mr := miniredis.RunT(t)
+				open := func() *redisstore.Store {
+					p, err := rdb.NewRDB("redis://" + mr.Addr())
+					if err != nil {
+						t.Fatal(err)
+					}
+					client, _ := rdb.Unwrap(p)
+					t.Cleanup(func() {
+						if err := rdb.Close(client); err != nil {
+							t.Error(err)
+						}
+					})
+					return redisstore.NewStore(p)
+				}
+				store, peer := open(), open()
+				ctx := t.Context()
+				original := tokenState("target", "alice", "login")
+				control := tokenState("control", "alice", "staff")
+				for _, state := range []*core.TokenState{original, control} {
+					if err := peer.SaveTokenState(ctx, state, time.Hour); err != nil {
+						t.Fatal(err)
+					}
+				}
+				mutations := 1
+				if change == "exhausted" {
+					mutations = 32
+				}
+				var attempts atomic.Int32
+				results := make(chan error, mutations)
+				mr.Server().SetPreHook(func(_ *server.Peer, command string, args ...string) bool {
+					// The delete script uses four keys. Peer writes use five.
+					if command != "EVAL" || len(args) < 3 || args[1] != "4" || args[2] != "bt:token:target" {
+						return false
+					}
+					n := int(attempts.Add(1))
+					if n <= mutations {
+						next := original.Clone()
+						next.Device = fmt.Sprint(n)
+						switch change {
+						case "subject":
+							next.LoginType = "staff"
+						case "kind":
+							next.Kind = core.TokenKindNonce
+						}
+						results <- peer.SaveTokenState(ctx, next, time.Hour)
+					}
+					return false
+				})
+				var err error
+				if bulk {
+					err = store.DeleteTokenStates(ctx, original.Subject(), core.TokenKindAccess)
+				} else {
+					err = store.DeleteTokenState(ctx, original.Token)
+				}
+				mr.Server().SetPreHook(nil)
+				for range min(int(attempts.Load()), mutations) {
+					if err := <-results; err != nil {
+						t.Fatal(err)
+					}
+				}
+				wantAttempts := int32(2)
+				if bulk && (change == "subject" || change == "kind") {
+					wantAttempts = 1 // The new state no longer matches the bulk filter.
+				}
+				if change == "exhausted" {
+					wantAttempts = 32
+					if !errors.Is(err, core.ErrTokenInvalid) {
+						t.Fatalf("exhausted delete returned %v", err)
+					}
+				} else if err != nil {
+					t.Fatal(err)
+				}
+				if attempts.Load() != wantAttempts {
+					t.Fatalf("delete attempts=%d, want %d", attempts.Load(), wantAttempts)
+				}
+				got, found, err := peer.GetTokenState(ctx, original.Token)
+				if err != nil {
+					t.Fatal(err)
+				}
+				keep := change == "exhausted" || bulk && change != "update"
+				if found != keep {
+					t.Fatalf("changed token found=%t, want %t", found, keep)
+				}
+				if keep {
+					want := original.Clone()
+					want.Device = fmt.Sprint(mutations)
+					if change == "subject" {
+						want.LoginType = "staff"
+					}
+					if change == "kind" {
+						want.Kind = core.TokenKindNonce
+					}
+					if got.Token != want.Token || got.Subject() != want.Subject() || got.Kind != want.Kind || got.Device != want.Device {
+						t.Fatalf("changed state lost: %+v", got)
+					}
+				}
+				got, found, err = peer.GetTokenState(ctx, control.Token)
+				if err != nil || !found || got.Subject() != control.Subject() {
+					t.Fatalf("changed control subject: %+v, %v", got, err)
+				}
+			})
+		}
 	}
 }

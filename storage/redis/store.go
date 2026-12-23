@@ -230,21 +230,7 @@ func (s *Store) consumeTokenState(ctx context.Context, token core.TokenValue, ki
 }
 
 func (s *Store) DeleteTokenState(ctx context.Context, token core.TokenValue) error {
-	if err := contextErr(ctx); err != nil {
-		return err
-	}
-	state, raw, marker, err := s.readToken(ctx, token)
-	if err != nil || state == nil {
-		return err
-	}
-	deleted, err := s.deleteSnapshot(ctx, token, state.Subject(), raw, marker)
-	if err != nil {
-		return err
-	}
-	if !deleted {
-		return core.ErrTokenInvalid
-	}
-	return nil
+	return s.deleteTokenIf(ctx, token, nil)
 }
 
 func (s *Store) FindTokenStates(ctx context.Context, subject core.LoginSubject, kinds ...core.TokenKind) ([]*core.TokenState, error) {
@@ -315,23 +301,39 @@ func (s *Store) DeleteTokenStates(ctx context.Context, subject core.LoginSubject
 	if err != nil {
 		return err
 	}
+	normalized := subject.Normalize()
+	match := func(current *core.TokenState) bool {
+		return current.Subject().Normalize() == normalized && core.MatchKind(current.Kind, kinds...)
+	}
 	for _, state := range states {
-		current, raw, marker, err := s.readToken(ctx, state.Token)
-		if err != nil {
+		if err := s.deleteTokenIf(ctx, state.Token, match); err != nil {
 			return err
-		}
-		if current == nil || current.Subject().Normalize() != subject.Normalize() || !core.MatchKind(current.Kind, kinds...) {
-			continue
-		}
-		deleted, err := s.deleteSnapshot(ctx, state.Token, current.Subject(), raw, marker)
-		if err != nil {
-			return err
-		}
-		if !deleted {
-			return core.ErrTokenInvalid
 		}
 	}
 	return nil
+}
+
+func (s *Store) deleteTokenIf(ctx context.Context, token core.TokenValue, match func(*core.TokenState) bool) error {
+	if err := contextErr(ctx); err != nil {
+		return err
+	}
+	for range 32 {
+		current, raw, marker, err := s.readToken(ctx, token)
+		if err != nil || current == nil {
+			return err
+		}
+		if match != nil && !match(current) {
+			return nil
+		}
+		deleted, err := s.deleteSnapshot(ctx, token, current.Subject(), raw, marker)
+		if err != nil {
+			return err
+		}
+		if deleted {
+			return nil
+		}
+	}
+	return core.ErrTokenInvalid
 }
 
 // Token mutations compare the raw stored snapshot within Redis. Go owns JSON
