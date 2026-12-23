@@ -328,10 +328,15 @@ func TestUpdatesCannotUndoLogout(t *testing.T) {
 				config := core.DefaultConfig()
 				config.AutoRenew = operation == "auto-renew"
 				wrapped := &updateHook{Store: s, AtomicStore: s.(core.AtomicStore)}
-				m := core.NewManager(wrapped, core.WithConfig(config))
+				bus := core.NewEventBus()
+				m := core.NewManager(wrapped, core.WithConfig(config), core.WithEventBus(bus))
 				other := core.NewManager(s)
 				_, err := m.Login(ctx, "alice", "access")
 				must(t, err)
+				bus.Register(core.ListenerFunc(func(context.Context, core.Event) error {
+					t.Error("failed CAS published an event")
+					return nil
+				}))
 				wrapped.beforeUpdate = func() { must(t, other.Logout(ctx, "access")) }
 				switch operation {
 				case "renew":
