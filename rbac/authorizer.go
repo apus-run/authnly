@@ -104,6 +104,10 @@ func (a *Authorizer) SetDirectPermissions(loginID string, permissions []string) 
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if len(values) == 0 {
+		delete(a.directPermissions, loginID)
+		return
+	}
 	a.directPermissions[loginID] = values
 }
 
