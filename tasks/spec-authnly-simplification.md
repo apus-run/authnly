@@ -4,6 +4,8 @@
 
 R1–R7、续期回调重入和 nonce 生成已通过限定场景复验。100× 和两种减半指标均未达标。历史修复清单和不变量证明仍有缺口。下列门槛不变。审计数字见[综合验收](./authnly-p0-p2-review.md)，每批原始测量单独留存。
 
+本地提交落点与逐树验收见[提交索引](./authnly-commit-index.md)，本次拆分保持已复审的 Go 源码和验收门槛。
+
 ## 1. 四项验收
 
 | 目标 | 判定方法 |
@@ -34,7 +36,7 @@ Session 读、写或 Ensure 失败时，保留原错误、旧登录和已经完�
 
 同一规范化主体，开启 `RevokeRefreshOnLogout`，无新登录或外部重签。全部登出成功且刷新结束后，旧链及其派生 access、refresh 均不可用，其他主体不受影响。轮换、非轮换和关闭联动分别验证。关闭联动时旧 refresh 可以继续使用。
 
-[联动登出](../storage/lifecycle_test.go)先清 refresh 再清 access。显式撤销 refresh 与联动登出最多清理并复查 32 轮，耗尽仍有剩余则返回 `ErrTokenInvalid`，不发完成事件。显式撤销只处理 refresh。跨键操作没有整段事务保证。[#13、#14](./authnly-p1-evidence.md) 给出固定交错、单次联动登出、`Concurrent=true` 且无过期的模型的保持性推导和单次明确拒写时的补偿终态。过期与分步扫描交错、写入结果不明和补偿再失败仍未决。
+[联动登出](../storage/lifecycle_test.go)先清 refresh 再清 access。显式撤销 refresh 与联动登出最多清理并复查 32 轮，耗尽仍有剩余则返回 `ErrTokenInvalid`，不发完成事件。显式撤销只处理 refresh。跨键操作没有整段事务保证。[#13、#14](./authnly-p1-evidence.md) 给出固定交错、单次联动登出、`Concurrent=true` 且无过期的模型的保持性推导和单次明确拒写时的补偿终态。Redis 删除路径在并发修改时按 32 轮有界重试（不改 Lua 协议），[P0 回归](./authnly-p0-fixes.md)覆盖 refresh 轮换与分步扫描跨物理过期或逻辑期限的交错。空扫描含缺失或已过期成员时最多重扫 32 次，耗尽报错。激活写入返回错误时补偿本次签发，非轮换恢复按本次占用或提交快照执行 CAS，兼容 JSON 持久化表示差异并保留并发变更。原错误和补偿错误通过 `errors.Join` 保留。进程中断或补偿再失败仍可能留下可用凭证。存储恢复且停止该主体新签发后，开启联动时重试 `LogoutByLoginID`；关闭时须先 `RevokeRefreshByLoginID` 再 `LogoutByLoginID`，检查每次错误。此恢复会影响该主体其他会话。
 
 ### C4　单会话并发登录
 
@@ -54,7 +56,7 @@ Session 读、写或 Ensure 失败时，保留原错误、旧登录和已经完�
 | I4 刷新 | 轮换成功后旧 refresh 失效。非轮换时 consumed 表示临时占用，提交或恢复须保留其他请求已完成的变更。与全部登出并发见 C3 |
 | I5 隔离 | 规范化后不同主体的 Session 互不影响。`EnsureSession` 保留有效数据。按设备登出按[现有关联规则](./spec-three-phase-completion.md)处理目标 access 及配置要求撤销的关联 refresh。access 已过期时单列结果，按 refresh 自身设备扩大撤销范围须另行决策 |
 | I6 凭证 | Manager 传给 Store 的凭证键和关联引用使用派生键。默认 SlogSink 仅记录令牌指纹。自定义元数据和 Sink 另行检查 |
-| I7 授权 | `CheckAny` 仅在普通拒绝后继续，空集合拒绝。`CheckAll` 对空集合成功 |
+| I7 授权 | `CheckAny` 仅在普通拒绝后继续，空集合拒绝。`CheckAll` 对空集合成功。MemoryAuthorizer 的 `SetRoles`、`SetPermissions` 忽略空值，只替换对应类别。RBAC 清空直接权限保留角色与其继承权限，见[整体验收](./authnly-uncommitted-review.md) |
 | I8 事件 | 发布时固定监听器前缀，晚注册和 Clear 不改变已接收任务。Flush 等待当前批归零，取消等待不取消任务。Close 停止接收，等待被取消后可重试 |
 | I9 适配器 | HTTP、Gin、gRPC 鉴权失败时不调用受保护处理器。成功时身份一致。默认关闭 Query 取令牌，选定凭证被拒后不得回退到 Cookie |
 | I10 兼容 | `TokenState.Normalize` 将缺失的 kind、status、LoginType 补为 access、active、login。[Redis 解码](../storage/redis/store.go)随后将带非空旧消费标记的 active 改为 consumed。覆盖缺 status 与旧标记同时存在的组合。JWT 保留默认签发者和 data 字段 |

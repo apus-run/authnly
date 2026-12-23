@@ -60,7 +60,7 @@ TestRefreshFailedActivation 为 2 种轮换 × 2 种接手情况 × 2 种故障 
 | Session 浅拷贝 | 保存后改嵌套切片污染后续读取 | SessionSnapshotsDetachNestedData |
 | 旧快照直接写回 | 读后登出再续期复活，扩展到自动续期及上下线 | UpdatesCannotUndoLogout |
 | JSON 数字舍入 | 跨后端往返丢失 2⁵³+1 | SessionTypedNumbersAcrossStores |
-| 复用刷新未占用 | 首个请求删除 A 前再用 R，两个请求都进入刷新 | NonRotatingRefreshLoserCannotInvalidateWinner |
+| 复用刷新未占用 | 首个请求删除 A 前再用 R，两个请求都进入刷新 | [NonRotatingRefreshReleasesFailedClaim](../storage/contract_test.go) 固定删除前交错，NonRotatingRefreshLoserCannotInvalidateWinner 保留提交前交错 |
 | Session 并发读写无锁 | 同键 Set 与 Get 报竞态，扩展到克隆和序列化 | [SessionMethodsConcurrentWithSerialization](../core/session_test.go) |
 
 20 个探针中，后一组 13 个失败合并两对重复根因，得到 11 项。三项在对照中未观察到退化的检查为鉴权种类、单会话复用刷新和一般并发消费。旧版无派生键时，直接写派生键的撤销探针不作依据。初始化、功能新增、配置搬迁、重构、示例和依赖更新未发现额外可确认修复。仅有新测试、没有旧失败的兼容性线索仍排除。
@@ -75,3 +75,10 @@ bash "$out/data/replay" ../better-token
 ```
 
 专项 3 轮通过。归档保留逐例计数、两组消融失败、历史探针及结果矩阵。历史重放需要原仓，日常测试无需原仓。双模块依赖、格式、构建、vet、乱序 race、lint、govulncheck 及 gRPC 与当前核心联测通过，覆盖率 70.8% / 71.2%。本轮未跑远端 CI、真实服务或性能基准。
+
+
+## #15 后续验收补强
+
+[2026-12-23 Docker 补验](./authnly-18-15-17-evidence.md)将原归档 TestReusableClaim 的删除前竞争交错并入普通 CI，覆盖三个后端和三种原有失败模式。仅把非轮换占用延后至删除之后，9 例全部检出竞争方成功和事件副作用。当前实现通过三轮乱序 race。重新执行原 20 个历史探针，五版结果与本页归档矩阵一致，使用当前依赖与 Go 1.27.5。
+
+33/33 是本页原 P1 已核实范围内“存在相关回归”的计数。原始调度在普通 CI 中可重放、历史失败证据和完整性质证明分别核对。本次没有新增生产修复，不扩大根因分母或宣称未知历史已覆盖，后续 P0 的独立证据仍见其验收记录。
