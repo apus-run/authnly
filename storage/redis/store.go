@@ -238,14 +238,28 @@ func (s *Store) FindTokenStates(ctx context.Context, subject core.LoginSubject, 
 		return nil, err
 	}
 	subject = subject.Normalize()
+	for range 32 {
+		states, stale, err := s.scanTokenStates(ctx, subject, kinds)
+		// An expired or missing parent may have rotated after SMEMBERS.
+		// Only a clean empty scan can confirm that revocation is complete.
+		if err != nil || len(states) != 0 || !stale || !core.MatchKind(core.TokenKindRefresh, kinds...) {
+			return states, err
+		}
+	}
+	return nil, core.ErrTokenInvalid
+}
+
+func (s *Store) scanTokenStates(ctx context.Context, subject core.LoginSubject, kinds []core.TokenKind) ([]*core.TokenState, bool, error) {
 	cli := s.rdb.DB(ctx)
-	indexes := []string{s.indexKey(subject), s.legacySubjectKey("index", subject)}
+	// Writes migrate legacy members to the current index, never the reverse.
+	indexes := []string{s.legacySubjectKey("index", subject), s.indexKey(subject)}
+	stale := false
 	seen := make(map[string]bool)
 	result := make([]*core.TokenState, 0)
 	for _, index := range indexes {
 		members, err := cli.SMembers(ctx, index).Result()
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		if len(members) == 0 {
 			continue
@@ -256,7 +270,7 @@ func (s *Store) FindTokenStates(ctx context.Context, subject core.LoginSubject, 
 		}
 		values, err := cli.MGet(ctx, keys...).Result()
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		for i, member := range members {
 			if seen[member] {
@@ -265,18 +279,20 @@ func (s *Store) FindTokenStates(ctx context.Context, subject core.LoginSubject, 
 			seen[member] = true
 			state, raw, marker, err := decodeToken(values[2*i], values[2*i+1])
 			if err != nil {
-				return nil, err
+				return nil, false, err
 			}
 			if state == nil {
+				stale = true
 				// Do not remove a member added again after this read.
 				if err = cli.Eval(ctx, pruneIndexScript, []string{s.tokenKey(core.TokenValue(member)), index}, member).Err(); err != nil {
-					return nil, err
+					return nil, false, err
 				}
 				continue
 			}
 			if state.IsExpired(s.now()) {
+				stale = true
 				if _, err = s.deleteSnapshot(ctx, core.TokenValue(member), state.Subject(), raw, marker); err != nil {
-					return nil, err
+					return nil, false, err
 				}
 				continue
 			}
@@ -288,7 +304,7 @@ func (s *Store) FindTokenStates(ctx context.Context, subject core.LoginSubject, 
 			result = append(result, state)
 		}
 	}
-	return result, nil
+	return result, stale, nil
 }
 
 const pruneIndexScript = `

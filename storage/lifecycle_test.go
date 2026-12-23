@@ -9,8 +9,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/alicebob/miniredis/v2"
 	"github.com/apus-run/authnly/core"
 	"github.com/apus-run/authnly/plugins"
+	redisstore "github.com/apus-run/authnly/storage/redis"
+	"github.com/apus-run/gala/components/rdb"
 )
 
 // Pause a refresh after its claim while a different manager completes logout.
@@ -465,24 +468,185 @@ func TestSubjectRevocationRescan(t *testing.T) {
 						_, err := base.Refresh(ctx, old, a, core.WithNextRefreshToken(r))
 						must(t, err)
 					}}
-					m := core.NewManager(w, core.WithConfig(cfg))
+					bus := core.NewEventBus()
+					completed := 0
+					bus.Register(core.ListenerFunc(func(_ context.Context, e core.Event) error {
+						if e.Type == core.EventKickOut || e.Type == core.EventRefreshRevoked {
+							completed++
+						}
+						return nil
+					}))
+					m := core.NewManager(w, core.WithConfig(cfg), core.WithEventBus(bus))
 					if logout {
 						err = m.LogoutByLoginID(ctx, "alice")
 					} else {
 						err = m.RevokeRefreshByLoginID(ctx, "alice")
 					}
 					if rotations == 32 {
-						if !errors.Is(err, core.ErrTokenInvalid) || scans != 32 || !base.IsValid(ctx, a) {
+						if !errors.Is(err, core.ErrTokenInvalid) || scans != 32 || completed != 0 || !base.IsValid(ctx, a) {
 							t.Fatalf("exhausted after %d scans: %v", scans, err)
 						}
 						return
 					}
 					must(t, err)
-					if scans != 2 || base.IsValid(ctx, r) || base.IsValid(ctx, a) == logout {
+					if scans != 2 || completed != 1 || base.IsValid(ctx, r) || base.IsValid(ctx, a) == logout {
 						t.Fatal("successor escaped revocation or wrong access scope")
 					}
 				})
 			})
 		}
 	}
+}
+
+// Pause only the revoking client's first two nonempty index reads.
+type redisScan struct {
+	rdb.Cmdable
+	after func()
+}
+
+func (s *redisScan) DB(context.Context) rdb.Cmdable { return s }
+
+func (s *redisScan) SMembers(c context.Context, key string) *rdb.StringSliceCmd {
+	cmd := s.Cmdable.SMembers(c, key)
+	if len(cmd.Val()) > 0 && s.after != nil {
+		s.after()
+	}
+	return cmd
+}
+
+func TestRedisRevocationAcrossExpiry(t *testing.T) {
+	for _, logout := range []bool{false, true} {
+		for _, expiry := range []string{"live", "deadline", "redis-ttl"} {
+			t.Run(fmt.Sprintf("logout=%t/%s", logout, expiry), func(t *testing.T) {
+				server := miniredis.RunT(t)
+				open := func() rdb.Provider {
+					p, err := rdb.NewRDB("redis://" + server.Addr())
+					must(t, err)
+					client, _ := rdb.Unwrap(p)
+					t.Cleanup(func() { must(t, rdb.Close(client)) })
+					return p
+				}
+				now := time.Now().UTC()
+				clock := core.Runtime{Now: func() time.Time { return now }}
+				tick := func(d time.Duration) { now = now.Add(d); server.FastForward(d) }
+				cfg := core.DefaultConfig()
+				cfg.Refresh.Timeout = 10 * time.Second
+				peer := core.NewManager(redisstore.NewStore(open(), redisstore.WithRuntime(clock)), core.WithRuntime(clock), core.WithConfig(cfg))
+				_, err := peer.LoginWithRefresh(ctx, "alice", "a", "r")
+				must(t, err)
+				scan := &redisScan{Cmdable: open().DB(ctx)}
+				scan.after = func() {
+					_, err := peer.Refresh(ctx, "r", "b", core.WithNextRefreshToken("s"))
+					must(t, err)
+					scan.after = func() {
+						scan.after = nil
+						tick(6 * time.Second)
+						_, err := peer.Refresh(ctx, "s", "c", core.WithNextRefreshToken("t"))
+						must(t, err)
+						_, err = peer.LoginWithRefresh(ctx, "alice", "staff", "staff-r", core.WithLoginType("staff"))
+						must(t, err)
+						// S crosses its deadline while T and staff remain live.
+						switch expiry {
+						case "deadline":
+							now = now.Add(5 * time.Second)
+						case "redis-ttl":
+							tick(5 * time.Second)
+						}
+					}
+				}
+				m := core.NewManager(redisstore.NewStore(scan, redisstore.WithRuntime(clock)), core.WithRuntime(clock), core.WithConfig(cfg))
+				if logout {
+					must(t, m.LogoutByLoginID(ctx, "alice"))
+				} else {
+					must(t, m.RevokeRefreshByLoginID(ctx, "alice"))
+				}
+				if scan.after != nil {
+					t.Fatal("did not rotate during the rescan")
+				}
+				checkAccess(t, peer, "c", !logout)
+				checkRefresh(t, peer, "t", false, core.DefaultLoginType)
+				checkAccess(t, peer, "staff", true)
+				checkRefresh(t, peer, "staff-r", true, "staff")
+			})
+		}
+	}
+}
+
+func TestRedisRevocationScanExhaustion(t *testing.T) {
+	server := miniredis.RunT(t)
+	p, err := rdb.NewRDB("redis://" + server.Addr())
+	must(t, err)
+	client, _ := rdb.Unwrap(p)
+	t.Cleanup(func() { must(t, rdb.Close(client)) })
+	const index = "bt:v2:index:bG9naW4:YWxpY2U"
+	_, err = server.SAdd(index, "missing")
+	must(t, err)
+	scans := 0
+	scan := &redisScan{Cmdable: p.DB(ctx)}
+	scan.after = func() {
+		scans++
+		_, err := server.SAdd(index, fmt.Sprint("missing", scans))
+		must(t, err)
+	}
+	bus := core.NewEventBus()
+	bus.Register(core.ListenerFunc(func(context.Context, core.Event) error {
+		t.Error("published completion for an incomplete scan")
+		return nil
+	}))
+	m := core.NewManager(redisstore.NewStore(scan), core.WithEventBus(bus))
+	err = m.LogoutByLoginID(ctx, "alice")
+	if !errors.Is(err, core.ErrTokenInvalid) || scans != 32 {
+		t.Fatalf("scans=%d err=%v", scans, err)
+	}
+}
+
+type advanceDuringDelete struct {
+	core.Store
+	core.AtomicStore
+	onDelete func()
+	fired    bool
+}
+
+func (s *advanceDuringDelete) DeleteTokenStates(c context.Context, subject core.LoginSubject, kinds ...core.TokenKind) error {
+	if !s.fired && len(kinds) == 1 && kinds[0] == core.TokenKindRefresh {
+		s.fired = true
+		s.onDelete()
+	}
+	return s.Store.DeleteTokenStates(c, subject, kinds...)
+}
+
+// Verify subject logout and refresh revocation stay clean when tokens cross
+// their expiration boundary between enumeration, deletion, and rescan.
+func TestLogoutAcrossExpiryBoundary(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	clock := core.Runtime{Now: func() time.Time { return now }}
+	storesWithClock(t, clock, func(t *testing.T, s core.Store, advance func(time.Duration)) {
+		cfg := core.DefaultConfig()
+		cfg.Timeout = time.Minute
+		cfg.Refresh.Timeout = time.Minute
+		base := core.NewManager(s, core.WithConfig(cfg), core.WithRuntime(clock))
+		_, err := base.LoginWithRefresh(ctx, "alice", "a1", "r1")
+		must(t, err)
+		_, err = base.LoginWithRefresh(ctx, "alice", "staff-a", "staff-r", core.WithLoginType("staff"))
+		must(t, err)
+
+		w := &advanceDuringDelete{
+			Store:       s,
+			AtomicStore: s.(core.AtomicStore),
+			onDelete: func() {
+				now = now.Add(2 * time.Minute)
+				advance(2 * time.Minute)
+			},
+		}
+		m := core.NewManager(w, core.WithConfig(cfg), core.WithRuntime(clock))
+		must(t, m.LogoutByLoginID(ctx, "alice"))
+		checkAccess(t, base, "a1", false)
+		checkRefresh(t, base, "r1", false, core.DefaultLoginType)
+		states, err := base.ListTokenStates(ctx, "alice")
+		must(t, err)
+		if len(states) != 0 {
+			t.Fatalf("expected no remaining access states after expiry-boundary logout, got %d", len(states))
+		}
+		checkAccess(t, base, "staff-a", false)
+	})
 }
